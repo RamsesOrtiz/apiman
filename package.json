@@ -1,0 +1,22 @@
+{
+  "name": "apiman",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Local API request manager (v1 MVP)",
+  "scripts": {
+    "dev": "concurrently -n server,client -c cyan,magenta \"npm --prefix server run dev\" \"npm --prefix client run dev\"",
+    "dev:server": "npm --prefix server run dev",
+    "dev:client": "npm --prefix client run dev",
+    "build": "npm --prefix server run build && npm --prefix client run build",
+    "typecheck": "npm --prefix server run typecheck && npm --prefix client run typecheck",
+    "test:api": "npm --prefix server run build && playwright test",
+    "security:precommit": "node scripts/check-staged-sensitive-files.mjs",
+    "gemini": "gemini"
+  },
+  "devDependencies": {
+    "@google/gemini-cli": "^0.74.1",
+    "@playwright/test": "^1.66.1",
+    "@types/node": "^26.6.12",
+    "concurrently": "^9.1.2"
+  }
+}
