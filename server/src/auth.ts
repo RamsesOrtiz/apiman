@@ -46,10 +46,10 @@ export function getUserByUsername(username: string): StoredUser | undefined {
   return db.prepare('SELECT id, username, display_name AS displayName, role, is_active AS isActive, auth_version AS authVersion, password_hash AS passwordHash FROM users WHERE username = ? COLLATE NOCASE').get(username) as StoredUser | undefined;
 }
 export function writeAudit(action: string, actorId: string | null = null, targetId: string | null = null, details: Record<string, unknown> = {}): void {
-  db.prepare('INSERT INTO audit_events(actor_user_id, target_user_id, action, details_json, created_at) VALUES (?, ?, ?, ?, ?)').run(actorId, targetId, action, JSON.stringify(details), Date.now());
+  db.prepare('INSERT INTO audit_events(actor_user_id, target_user_id, action, details_json, created_at) VALUES (?, ?, ?, ?, ?)').run(actorId, targetId, action, JSON.stringify(details), new Date().toISOString());
 }
 export function createWorkspace(userId: string, id = crypto.randomUUID()): string {
-  const now = Date.now();
+  const now = new Date().toISOString();
   db.prepare("INSERT INTO workspaces(id, owner_user_id, name, is_default, created_at, updated_at) VALUES (?, ?, 'Personal', 1, ?, ?)").run(id, userId, now, now);
   return id;
 }
@@ -82,7 +82,7 @@ export async function initializeUsers(): Promise<void> {
     const prepared = await Promise.all(users.map(async (entry) => ({ ...entry, role: entry.roles.includes('admin') ? 'admin' as const : 'user' as const, passwordHash: await hashPassword(entry.password) })));
     db.transaction(() => {
       for (const entry of prepared) {
-        const id = crypto.randomUUID(); const now = Date.now();
+        const id = crypto.randomUUID(); const now = new Date().toISOString();
         db.prepare('INSERT INTO users(id, username, display_name, password_hash, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(id, entry.username, entry.displayName, entry.passwordHash, entry.role, now, now);
         createWorkspace(id);
         if (entry.password.length < 8) console.warn(`Imported ${entry.username} with a password shorter than 8 characters; reset it in APIman.`);
@@ -96,7 +96,7 @@ export async function initializeUsers(): Promise<void> {
   const password = process.env.PROXY_AUTH_PASSWORD ?? '';
   if (username && password) {
     if (!validUsername(username) || password.length < 8 || password.length > 256) throw new AuthConfigError('Bootstrap credentials are invalid. Username must be 1–64 letters, digits, dots, underscores, or hyphens; password must be 8–256 characters.');
-    const id = crypto.randomUUID(); const now = Date.now(); const passwordHash = await hashPassword(password);
+    const id = crypto.randomUUID(); const now = new Date().toISOString(); const passwordHash = await hashPassword(password);
     db.transaction(() => {
       db.prepare("INSERT INTO users(id, username, display_name, password_hash, role, created_at, updated_at) VALUES (?, ?, ?, ?, 'admin', ?, ?)").run(id, username, username, passwordHash, now, now);
       createWorkspace(id);

@@ -69,7 +69,7 @@ export function createDataApi(): Hono<{ Variables: { userId: string } }> {
     if (!object(body) || !name(body.username, 64) || !/^[A-Za-z0-9._-]+$/.test((body.username as string).trim()) || !name(body.displayName, 80) || typeof body.password !== 'string' || body.password.length < 8 || body.password.length > 256 || typeof body.role !== 'string' || !['admin', 'user'].includes(body.role)) return error(c, 'Invalid user. Check the username, display name, password length, and role.');
     const username = (body.username as string).trim(); const displayName = (body.displayName as string).trim();
     if (db.prepare('SELECT 1 FROM users WHERE username=? COLLATE NOCASE').get(username)) return error(c, 'Username already exists.', 409);
-    const id = crypto.randomUUID(); const now = Date.now(); const passwordHash = await hashPassword(body.password);
+    const id = crypto.randomUUID(); const now = new Date().toISOString(); const passwordHash = await hashPassword(body.password);
     try {
       db.transaction(() => {
         db.prepare('INSERT INTO users(id, username, display_name, password_hash, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(id, username, displayName, passwordHash, body.role, now, now);
@@ -93,7 +93,7 @@ export function createDataApi(): Hono<{ Variables: { userId: string } }> {
           if (activeAdmins <= 1) throw new Error('last-admin');
         }
         const changedAuth = nextRole !== target.role || nextActive !== (target.isActive === 1);
-        db.prepare('UPDATE users SET display_name=COALESCE(?, display_name), role=?, is_active=?, auth_version=auth_version+?, updated_at=? WHERE id=?').run(body.displayName === undefined ? null : (body.displayName as string).trim(), nextRole, nextActive ? 1 : 0, changedAuth ? 1 : 0, Date.now(), targetId);
+        db.prepare('UPDATE users SET display_name=COALESCE(?, display_name), role=?, is_active=?, auth_version=auth_version+?, updated_at=? WHERE id=?').run(body.displayName === undefined ? null : (body.displayName as string).trim(), nextRole, nextActive ? 1 : 0, changedAuth ? 1 : 0, new Date().toISOString(), targetId);
         if (changedAuth) db.prepare('DELETE FROM sessions WHERE user_id=?').run(targetId);
         writeAudit('user.updated', actorId, targetId, { role: nextRole, isActive: nextActive });
       }).immediate();
@@ -105,7 +105,7 @@ export function createDataApi(): Hono<{ Variables: { userId: string } }> {
     const body = await parseBody(c); if (!object(body) || typeof body.password !== 'string' || body.password.length < 8 || body.password.length > 256) return error(c, 'Password must be 8–256 characters.');
     const passwordHash = await hashPassword(body.password);
     db.transaction(() => {
-      db.prepare('UPDATE users SET password_hash=?, auth_version=auth_version+1, updated_at=? WHERE id=?').run(passwordHash, Date.now(), targetId);
+      db.prepare('UPDATE users SET password_hash=?, auth_version=auth_version+1, updated_at=? WHERE id=?').run(passwordHash, new Date().toISOString(), targetId);
       db.prepare('DELETE FROM sessions WHERE user_id=?').run(targetId);
       writeAudit('user.password_reset', c.get('userId'), targetId);
     }).immediate();
@@ -131,7 +131,7 @@ export function createDataApi(): Hono<{ Variables: { userId: string } }> {
     const id = c.get('userId') as string;
     let rows = db.prepare('SELECT id, name, is_default AS isDefault FROM workspaces WHERE owner_user_id=? ORDER BY is_default DESC, created_at').all(id);
     if (!rows.length) {
-      const wid = crypto.randomUUID(); const now = Date.now();
+      const wid = crypto.randomUUID(); const now = new Date().toISOString();
       db.prepare("INSERT INTO workspaces(id, owner_user_id, name, is_default, created_at, updated_at) VALUES (?, ?, 'Personal', 1, ?, ?)").run(wid, id, now, now);
       rows = db.prepare('SELECT id, name, is_default AS isDefault FROM workspaces WHERE owner_user_id=?').all(id);
     }
@@ -148,7 +148,7 @@ export function createDataApi(): Hono<{ Variables: { userId: string } }> {
     const uid = c.get('userId') as string; const wid = c.req.param('id');
     if (!existsOwnedWorkspace(wid, uid)) return error(c, 'Workspace not found.', 404);
     const body = await parseBody(c); if (!object(body) || !name(body.name, 120)) return error(c, 'Collection name must be 1–120 characters.');
-    const id = crypto.randomUUID(); const now = Date.now();
+    const id = crypto.randomUUID(); const now = new Date().toISOString();
     db.prepare('INSERT INTO collections(id, workspace_id, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?)').run(id, wid, body.name.trim(), now, now);
     return c.json({ id, name: body.name.trim() }, 201);
   });
@@ -156,7 +156,7 @@ export function createDataApi(): Hono<{ Variables: { userId: string } }> {
     const uid = c.get('userId') as string; const row = db.prepare('SELECT c.id FROM collections c JOIN workspaces w ON w.id=c.workspace_id WHERE c.id=? AND w.owner_user_id=?').get(c.req.param('id'), uid);
     if (!row) return error(c, 'Collection not found.', 404);
     const body = await parseBody(c); if (!object(body) || (body.name !== undefined && !name(body.name, 120)) || (body.sortOrder !== undefined && !Number.isInteger(body.sortOrder))) return error(c, 'Invalid collection update.');
-    if (body.name !== undefined) db.prepare('UPDATE collections SET name=?, updated_at=? WHERE id=?').run((body.name as string).trim(), Date.now(), c.req.param('id'));
+    if (body.name !== undefined) db.prepare('UPDATE collections SET name=?, updated_at=? WHERE id=?').run((body.name as string).trim(), new Date().toISOString(), c.req.param('id'));
     if (body.sortOrder !== undefined) db.prepare('UPDATE collections SET sort_order=? WHERE id=?').run(body.sortOrder, c.req.param('id'));
     return c.json({ ok: true });
   });
@@ -179,7 +179,7 @@ export function createDataApi(): Hono<{ Variables: { userId: string } }> {
     const headersJson = jsonHeaders(body.headers); if (!headersJson) return error(c, 'Headers must contain at most 100 valid rows.');
     const collection = body.collectionId;
     if (collection !== undefined && collection !== null && (typeof collection !== 'string' || !db.prepare('SELECT 1 FROM collections WHERE id=? AND workspace_id=?').get(collection, wid))) return error(c, 'Collection not found.', 404);
-    const id = crypto.randomUUID(); const now = Date.now();
+    const id = crypto.randomUUID(); const now = new Date().toISOString();
     db.prepare('INSERT INTO saved_requests(id, workspace_id, collection_id, name, method, url, headers_json, body, allow_private_network, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(id, wid, collection ?? null, body.name.trim(), body.method, body.url, headersJson, body.body, body.allowPrivateNetwork ? 1 : 0, now, now);
     return c.json({ id }, 201);
   });
@@ -192,7 +192,7 @@ export function createDataApi(): Hono<{ Variables: { userId: string } }> {
     if (!name(nameValue, 160) || !ALLOWED_METHODS.includes(method as never) || typeof url !== 'string' || Buffer.byteLength(url, 'utf8') > 8192 || typeof bodyValue !== 'string' || Buffer.byteLength(bodyValue) > 2 * 1024 * 1024 || typeof privateValue !== 'boolean' || !headersJson) return error(c, 'Invalid saved request.');
     const collection = body.collectionId === undefined ? current.collection_id : body.collectionId;
     if (collection !== null && (typeof collection !== 'string' || !db.prepare('SELECT 1 FROM collections WHERE id=? AND workspace_id=?').get(collection, current.workspace_id))) return error(c, 'Collection not found.', 404);
-    db.prepare('UPDATE saved_requests SET name=?, collection_id=?, method=?, url=?, headers_json=?, body=?, allow_private_network=?, updated_at=? WHERE id=?').run((nameValue as string).trim(), collection, method, url, headersJson, bodyValue, privateValue ? 1 : 0, Date.now(), c.req.param('id'));
+    db.prepare('UPDATE saved_requests SET name=?, collection_id=?, method=?, url=?, headers_json=?, body=?, allow_private_network=?, updated_at=? WHERE id=?').run((nameValue as string).trim(), collection, method, url, headersJson, bodyValue, privateValue ? 1 : 0, new Date().toISOString(), c.req.param('id'));
     return c.json({ ok: true });
   });
   api.delete('/requests/:id', (c) => {
