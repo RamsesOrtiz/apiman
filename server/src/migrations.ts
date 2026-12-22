@@ -28,11 +28,20 @@ export async function applyMigrations(): Promise<void> {
   if (latestApplied > (migrations.at(-1)?.version ?? 0)) throw new Error('Database schema is newer than this APIman version. Upgrade APIman before starting it.');
   const pending = migrations.filter((migration) => migration.version > latestApplied);
   if (pending.length && ((applied.length > 0 && existingTables.count > 1) || (applied.length === 0 && existingTables.count > 0))) await createBackup(latestApplied);
-  for (const migration of pending) {
-    db.transaction(() => {
-      db.exec(migration.sql);
-      db.prepare('INSERT INTO schema_migrations(version, filename, checksum, applied_at) VALUES (?, ?, ?, ?)').run(migration.version, migration.filename, migration.checksum, Date.now());
-    }).immediate();
+  if (pending.length) {
+    db.pragma('foreign_keys = OFF');
+    try {
+      for (const migration of pending) {
+        db.transaction(() => {
+          db.exec(migration.sql);
+          const violations = db.pragma('foreign_key_check') as unknown[];
+          if (violations.length > 0) throw new Error(`Database migration ${migration.version} failed foreign key integrity check.`);
+          db.prepare('INSERT INTO schema_migrations(version, filename, checksum, applied_at) VALUES (?, ?, ?, ?)').run(migration.version, migration.filename, migration.checksum, Date.now());
+        }).immediate();
+      }
+    } finally {
+      db.pragma('foreign_keys = ON');
+    }
   }
 }
 

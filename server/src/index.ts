@@ -60,7 +60,7 @@ function hashSessionId(id: string): string {
 
 function removeExpiredSessions(): void {
   db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(Date.now());
-  db.prepare('DELETE FROM audit_events WHERE created_at < ?').run(Date.now() - 90 * 24 * 60 * 60_000);
+  db.prepare('DELETE FROM audit_events WHERE created_at < ?').run(new Date(Date.now() - 90 * 24 * 60 * 60_000).toISOString());
 }
 
 removeExpiredSessions();
@@ -228,7 +228,7 @@ app.post(
                 VALUES (?, ?, (SELECT id FROM workspaces WHERE owner_user_id=? AND is_default=1 LIMIT 1), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
                 .run(historyId, session.userId, session.userId, payload.method, payload.url, JSON.stringify(headers), requestBody,
                   payload.allowPrivateNetwork ? 1 : 0, result.status, result.statusText, result.timeMs, result.sizeBytes,
-                  JSON.stringify(result.headers), savedBody, truncated ? 1 : 0, Date.now());
+                  JSON.stringify(result.headers), savedBody, truncated ? 1 : 0, new Date().toISOString());
               db.prepare(`DELETE FROM request_history WHERE user_id=? AND id NOT IN
                 (SELECT id FROM request_history WHERE user_id=? ORDER BY created_at DESC LIMIT ?)`).run(session.userId, session.userId, historyLimit);
             }).immediate();
@@ -299,9 +299,9 @@ app.post(
       const tokenClaims = verifyBearerHeader(`Bearer ${tokenResponse.token}`);
       removeExpiredSessions();
       const sessionId = crypto.randomBytes(32).toString('base64url');
-      const createdAt = Date.now();
+      const createdAtMs = Date.now();
       db.prepare('INSERT INTO sessions(id, user_id, expires_at, created_at, last_seen_at) VALUES (?, ?, ?, ?, ?)')
-        .run(hashSessionId(sessionId), tokenClaims.user.id, createdAt + tokenResponse.expiresIn * 1000, createdAt, createdAt);
+        .run(hashSessionId(sessionId), tokenClaims.user.id, createdAtMs + tokenResponse.expiresIn * 1000, new Date(createdAtMs).toISOString(), createdAtMs);
       loginFailures.delete(key);
       c.header('Set-Cookie', sessionCookie(sessionId, c.req.url));
       c.header('Cache-Control', 'no-store');

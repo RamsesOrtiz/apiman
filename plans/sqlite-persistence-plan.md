@@ -78,7 +78,7 @@ db/
 
 **Conventions:**
 
-- Timestamps are Unix epoch milliseconds (`INTEGER`).
+- `created_at` and `updated_at` timestamps are UTC ISO-8601 strings (`TEXT`, e.g. `2026-12-22T12:16:21.123Z`, added in `002_datetime_timestamps.sql`); internal TTL/throttle columns (`sessions.expires_at`, `sessions.last_seen_at`, `schema_migrations.applied_at`) remain Unix epoch milliseconds (`INTEGER`).
 - IDs are UUID v4 `TEXT` from `node:crypto.randomUUID()`.
 - Booleans are `INTEGER` with `CHECK (col IN (0,1))`.
 
@@ -93,7 +93,7 @@ db/
 | `role` | `TEXT NOT NULL CHECK (role IN ('admin','user'))` | Single, clear role hierarchy |
 | `is_active` | `INTEGER NOT NULL DEFAULT 1` | `0` blocks login and revokes sessions and tokens immediately |
 | `auth_version` | `INTEGER NOT NULL DEFAULT 1` | Incremented on password reset, disable, or role change. Embedded in bearer tokens to revoke them (see sessions). |
-| `created_at` / `updated_at` | `INTEGER NOT NULL` | Epoch ms |
+| `created_at` / `updated_at` | `TEXT NOT NULL` | UTC ISO-8601 (`YYYY-MM-DDTHH:MM:SS.sssZ`) |
 
 ### `sessions`
 
@@ -102,7 +102,7 @@ db/
 | `id` | `TEXT PRIMARY KEY` | SHA-256 hex of the opaque 32-byte cookie value. The raw value is never stored. |
 | `user_id` | `TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE` | Owning user |
 | `expires_at` | `INTEGER NOT NULL` | Absolute expiry. Indexed for pruning. |
-| `created_at` / `last_seen_at` | `INTEGER NOT NULL` | `last_seen_at` is updated at most once per minute, to limit writes |
+| `created_at` / `last_seen_at` | `TEXT NOT NULL` / `INTEGER NOT NULL` | `created_at` is UTC ISO-8601; `last_seen_at` is epoch ms (updated at most once per minute) |
 
 Index: `(user_id)`, `(expires_at)`.
 
@@ -114,7 +114,7 @@ Index: `(user_id)`, `(expires_at)`.
 | `owner_user_id` | `TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE` | Personal workspace owner |
 | `name` | `TEXT NOT NULL` | 1–80 chars; the default is `"Personal"` |
 | `is_default` | `INTEGER NOT NULL DEFAULT 0` | Exactly one default per user, enforced by a partial unique index |
-| `created_at` / `updated_at` | `INTEGER NOT NULL` | Epoch ms |
+| `created_at` / `updated_at` | `TEXT NOT NULL` | UTC ISO-8601 (`YYYY-MM-DDTHH:MM:SS.sssZ`) |
 
 Indexes: `(owner_user_id)`; `UNIQUE (owner_user_id) WHERE is_default = 1`.
 
@@ -126,7 +126,7 @@ Indexes: `(owner_user_id)`; `UNIQUE (owner_user_id) WHERE is_default = 1`.
 | `workspace_id` | `TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE` | Owning workspace |
 | `name` | `TEXT NOT NULL` | 1–120 chars |
 | `sort_order` | `INTEGER NOT NULL DEFAULT 0` | Display ordering |
-| `created_at` / `updated_at` | `INTEGER NOT NULL` | Epoch ms |
+| `created_at` / `updated_at` | `TEXT NOT NULL` | UTC ISO-8601 (`YYYY-MM-DDTHH:MM:SS.sssZ`) |
 
 Index: `(workspace_id, sort_order)`.
 
@@ -144,7 +144,7 @@ Index: `(workspace_id, sort_order)`.
 | `body` | `TEXT NOT NULL DEFAULT ''` | Same 2 MB limit as the proxy |
 | `allow_private_network` | `INTEGER NOT NULL DEFAULT 0` | `0`/`1` |
 | `sort_order` | `INTEGER NOT NULL DEFAULT 0` | Order within a collection or the workspace |
-| `created_at` / `updated_at` | `INTEGER NOT NULL` | Epoch ms |
+| `created_at` / `updated_at` | `TEXT NOT NULL` | UTC ISO-8601 (`YYYY-MM-DDTHH:MM:SS.sssZ`) |
 
 Index: `(workspace_id, collection_id, sort_order)`.
 
@@ -164,7 +164,7 @@ Index: `(workspace_id, collection_id, sort_order)`.
 | `response_headers_json` | `TEXT NOT NULL DEFAULT '{}'` | Response headers map |
 | `response_body` | `TEXT NOT NULL DEFAULT ''` | Truncated to `APIMAN_HISTORY_MAX_BODY_BYTES` (default 1 MB). The proxy allows up to 5 MB; without this cap, 100 entries could reach about 500 MB per user. |
 | `response_body_truncated` | `INTEGER NOT NULL DEFAULT 0` | The UI shows "Response body truncated in history" when this is `1` |
-| `created_at` | `INTEGER NOT NULL` | Epoch ms |
+| `created_at` | `TEXT NOT NULL` | UTC ISO-8601 (`YYYY-MM-DDTHH:MM:SS.sssZ`) |
 
 Index: `(user_id, created_at DESC)`.  
 Retention: in the same transaction as each insert, delete that user's oldest rows beyond `APIMAN_HISTORY_LIMIT`.
@@ -177,7 +177,7 @@ Retention: in the same transaction as each insert, delete that user's oldest row
 | `actor_user_id` / `target_user_id` | `TEXT REFERENCES users(id) ON DELETE SET NULL` | Who acted and on whom |
 | `action` | `TEXT NOT NULL` | Examples: `user.created`, `user.updated`, `user.disabled`, `user.password_reset`, `user.deleted`, `users.migrated_from_json`, `users.bootstrap_admin`, `auth.login_failed` |
 | `details_json` | `TEXT NOT NULL DEFAULT '{}'` | Non-secret metadata only. Never passwords, tokens, URLs, headers, or bodies. |
-| `created_at` | `INTEGER NOT NULL` | Epoch ms. Rows older than 90 days are pruned at startup. |
+| `created_at` | `TEXT NOT NULL` | UTC ISO-8601. Rows older than 90 days are pruned at startup. |
 
 ## Data sensitivity
 
