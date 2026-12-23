@@ -38,6 +38,7 @@ Follow the phase order in the SQLite plan (Phase 0 → 5) and its definition of 
 - **TypeScript Strictness:** Both `client/` and `server/` use `"strict": true`. Avoid `any`; define shared request/response interfaces cleanly.
 - **Node ESM Imports:** In `server/`, use explicit `node:` specifiers for built-in modules (e.g., `import process from 'node:process';`) and `.js` / extensionless imports compatible with `NodeNext`.
 - **UI & Styling:** Use Tailwind CSS utility classes and `lucide-react` icons. Use `@uiw/react-codemirror` with `@codemirror/lang-json` for JSON request/response bodies.
+- **Modular Frontend (`client/src/`):** Keep `client/src/App.tsx` thin as the top-level state/layout orchestrator. Place shared types in `client/src/types.ts`, pure utilities/parsers in `client/src/utils/`, and new views, panes, dialogs, and reusable primitives in focused files under `client/src/components/`. See `.agents/skills/request-ui/SKILL.md`.
 - **Keep Changes Focused:** SQLite (`better-sqlite3`, falling back to `node:sqlite` only if the Phase 1 go/no-go fails) is the single approved v1 data store. Do not add other databases, ORMs, or heavy client state libraries (Redux, React Query, etc.) without recording the decision in the plans first. Persist data on the server only; never store request history, saved requests, or credentials in `localStorage`/`sessionStorage`.
 - **Database Access:** Keep all SQL in `server/` behind the `db.ts` wrapper and use parameterized prepared statements only (never interpolate user input). Change the schema only by adding a new numbered file under `db/config/migrations/`; never edit an applied migration. Wrap multi-row writes in transactions. Never return `password_hash`, raw session IDs, or SQLite error text from any API.
 - **Paths:** Resolve repo-relative paths (`db/`, migrations, `.env`) from the repository root, not from `process.cwd()`, which differs between `npm run dev` (`server/`) and Playwright (repo root).
@@ -52,6 +53,7 @@ Workspace skills live in `.agents/skills/`:
 - `security-gate` — Security audit and blocking gate for secrets, SSRF, XSS, and dependencies.
 - `git-github` — Safe Git branching, conventional commits, pre-commit safety checks, and GitHub CLI (`gh`) workflows.
 - `clean-progress` — Refining and deduplicating `plans/PROGRESS.md` after updates.
+- `head-of-product` — Exploring, evaluating, prioritizing, and writing improvement plans under `plans/` (plans only, no code changes).
 
 ## Verification
 

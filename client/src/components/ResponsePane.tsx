@@ -1,0 +1,157 @@
+import CodeMirror from '@uiw/react-codemirror';
+import { json } from '@codemirror/lang-json';
+import {
+  Braces,
+  Check,
+  Copy,
+  Download,
+  GitCompareArrows,
+  Rows3,
+  Send,
+  X,
+} from 'lucide-react';
+import type { ProxyResponse, ResponseTab, WorkView } from '../types';
+import { formatSize, statusMeta } from '../utils/http';
+import { IconButton, TabList } from './ui';
+
+function ResponseMeta({ response }: { response: ProxyResponse }) {
+  const meta = statusMeta(response.status);
+  const contentType = response.headers['content-type']?.split(';')[0];
+  return (
+    <div className="response-meta flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1.5 px-3 py-2 text-sm">
+      <span className={`inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 font-semibold ring-1 ${meta.className}`}>
+        {response.status} {response.statusText}
+        <span className="sr-only">({meta.label})</span>
+      </span>
+      <span className="text-slate-400">Time <span className="font-medium text-slate-100">{response.timeMs} ms</span></span>
+      <span className="text-slate-400">Size <span className="font-medium text-slate-100">{formatSize(response.sizeBytes)}</span></span>
+      {contentType && <span className="min-w-0 truncate text-slate-400">Type <span className="font-medium text-slate-100">{contentType}</span></span>}
+    </div>
+  );
+}
+
+export function ResponsePane({
+  workView,
+  busy,
+  response,
+  responseTab,
+  responseBody,
+  requestError,
+  copied,
+  selectedHistoryTruncated,
+  onTabChange,
+  onCompare,
+  onDownload,
+  onCopy,
+  onClear,
+}: {
+  workView: WorkView;
+  busy: boolean;
+  response: ProxyResponse | null;
+  responseTab: ResponseTab;
+  responseBody: string;
+  requestError: string;
+  copied: boolean;
+  selectedHistoryTruncated: boolean;
+  onTabChange: (tab: ResponseTab) => void;
+  onCompare: () => void;
+  onDownload: () => void;
+  onCopy: () => void;
+  onClear: () => void;
+}) {
+  return (
+    <section aria-label="Response" aria-busy={busy} className={`panel min-h-0 min-w-0 flex-col overflow-hidden ${workView === 'Response' ? 'flex' : 'hidden'} lg:flex`}>
+      <div className="panel-heading flex h-11 shrink-0 items-center justify-between gap-2 pl-1 pr-2">
+        {response ? (
+          <TabList<ResponseTab>
+            label="Response views"
+            idPrefix="response"
+            active={responseTab}
+            onChange={onTabChange}
+            tabs={[
+              { id: 'Body', label: 'Body', icon: <Braces size={16} /> },
+              { id: 'Headers', label: 'Headers', icon: <Rows3 size={16} />, count: Object.keys(response.headers).length },
+            ]}
+          />
+        ) : (
+          <h2 className="px-2 text-sm font-medium text-slate-200">Response</h2>
+        )}
+        {(response || requestError) && (
+          <div className="flex items-center gap-1">
+            {response && responseTab === 'Body' && (
+              <>
+                <button type="button" onClick={onCompare} className="ghost-button" aria-label="Compare response body">
+                  <GitCompareArrows size={16} aria-hidden="true" />
+                  <span className="hidden sm:inline">Compare</span>
+                </button>
+                <button type="button" onClick={onDownload} className="ghost-button" aria-label="Download response body">
+                  <Download size={16} aria-hidden="true" />
+                  <span className="hidden sm:inline">Download</span>
+                </button>
+                <button type="button" onClick={onCopy} className="ghost-button" aria-label="Copy response body">
+                  {copied ? <Check size={16} aria-hidden="true" /> : <Copy size={16} aria-hidden="true" />}
+                  {copied ? 'Copied' : 'Copy'}
+                </button>
+              </>
+            )}
+            <IconButton label="Clear response" onClick={onClear}>
+              <X size={16} />
+            </IconButton>
+          </div>
+        )}
+      </div>
+      <span className="sr-only" aria-live="polite">{copied ? 'Response copied to clipboard' : ''}</span>
+
+      {requestError ? (
+        <div role="alert" className="m-3 rounded-lg border border-rose-400/30 bg-rose-500/10 p-4">
+          <div className="flex items-center gap-2 text-sm font-medium text-rose-100"><X size={16} aria-hidden="true" /> Request failed</div>
+          <p className="mt-2 break-words text-sm leading-6 text-rose-100/85">{requestError}</p>
+        </div>
+      ) : busy ? (
+        <div className="grid flex-1 place-items-center p-6 text-center text-sm text-slate-300">
+          <div className="flex items-center gap-2.5"><span className="spinner" aria-hidden="true" /> Sending request through the local proxy…</div>
+        </div>
+      ) : response ? (
+        <>
+          <ResponseMeta response={response} />
+          {responseTab === 'Body' ? (
+            <div role="tabpanel" id="response-panel-Body" aria-labelledby="response-tab-Body" className="flex min-h-0 flex-1 flex-col">
+              {selectedHistoryTruncated && <p role="status" className="border-b border-amber-300/20 bg-amber-400/10 px-3 py-2 text-xs text-amber-100">Response body truncated in history.</p>}
+              <CodeMirror
+                value={responseBody}
+                extensions={[json()]}
+                theme="dark"
+                height="100%"
+                className="cm-fill"
+                aria-label="Response body"
+                editable={false}
+                basicSetup={{ lineNumbers: true, foldGutter: false, highlightActiveLine: false }}
+              />
+            </div>
+          ) : (
+            <div role="tabpanel" id="response-panel-Headers" aria-labelledby="response-tab-Headers" className="min-h-0 flex-1 overflow-y-auto px-3 py-1">
+              <dl>
+                {Object.entries(response.headers).map(([key, value]) => (
+                  <div key={key} className="header-result grid gap-x-4 gap-y-0.5 py-2 text-sm sm:grid-cols-[minmax(120px,0.7fr)_minmax(0,1.3fr)]">
+                    <dt className="break-all font-mono text-slate-400">{key}</dt>
+                    <dd className="break-all font-mono text-slate-200">{value}</dd>
+                  </div>
+                ))}
+              </dl>
+            </div>
+          )}
+        </>
+      ) : (
+        <div className="grid flex-1 place-items-center p-6 text-center">
+          <div>
+            <div className="empty-icon mx-auto mb-3 grid h-11 w-11 place-items-center rounded-xl"><Send size={20} aria-hidden="true" /></div>
+            <h3 className="text-sm font-medium text-slate-200">No response yet</h3>
+            <p className="mx-auto mt-1.5 max-w-[300px] text-sm leading-6 text-slate-400">
+              Send a request to see its status, time, size, headers, and body here.
+            </p>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}

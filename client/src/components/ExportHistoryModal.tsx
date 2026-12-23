@@ -1,5 +1,6 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import { AlertTriangle, Download, X } from 'lucide-react';
+import { ModalFrame } from './Modal';
 
 export function ExportHistoryModal({
   count,
@@ -14,19 +15,6 @@ export function ExportHistoryModal({
   const [redact, setRedact] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-
-  useEffect(() => {
-    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const frame = window.requestAnimationFrame(() => {
-      exportBtnRef.current?.focus();
-    });
-    return () => {
-      window.cancelAnimationFrame(frame);
-      if (previousFocus && previousFocus.isConnected) {
-        previousFocus.focus();
-      }
-    };
-  }, []);
 
   async function handleExport() {
     if (busy) return;
@@ -70,14 +58,13 @@ export function ExportHistoryModal({
   }
 
   return (
-    <div
-      className="fixed inset-0 z-50 grid place-items-center bg-black/65 p-4"
-      role="presentation"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget && !busy) onClose();
-      }}
+    <ModalFrame
+      open
+      role="dialog"
+      labelledBy={titleId}
+      onClose={() => { if (!busy) onClose(); }}
+      initialFocusRef={exportBtnRef}
     >
-      <section role="dialog" aria-modal="true" aria-labelledby={titleId} className="panel w-full max-w-sm shadow-2xl">
         <header className="panel-heading flex items-center justify-between gap-2 px-4 py-3">
           <h2 id={titleId} className="inline-flex items-center gap-2 text-sm font-semibold text-slate-100">
             <Download size={15} aria-hidden="true" className="text-sky-300" />
@@ -142,7 +129,6 @@ export function ExportHistoryModal({
             </button>
           </div>
         </div>
-      </section>
-    </div>
+    </ModalFrame>
   );
 }

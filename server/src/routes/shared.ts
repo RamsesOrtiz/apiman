@@ -1,0 +1,66 @@
+import process from 'node:process';
+import type { Context } from 'hono';
+import { db } from '../db.js';
+
+export interface KV {
+  key: string;
+  value: string;
+  enabled: boolean;
+}
+
+export type ApiContext = Context<{ Variables: { userId: string } }>;
+export type ErrorStatus = 400 | 401 | 403 | 404 | 409 | 413 | 429;
+
+export async function parseBody(c: { req: { json: <T>() => Promise<T> } }): Promise<unknown> {
+  try {
+    return await c.req.json<unknown>();
+  } catch {
+    return null;
+  }
+}
+
+export function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+export function isValidName(value: unknown, max: number): value is string {
+  return typeof value === 'string' && value.trim().length >= 1 && value.trim().length <= max;
+}
+
+export function validHeaders(value: unknown): value is KV[] {
+  return (
+    Array.isArray(value) &&
+    value.length <= 100 &&
+    value.every(
+      (row) =>
+        isPlainObject(row) &&
+        typeof row.key === 'string' &&
+        typeof row.value === 'string' &&
+        typeof row.enabled === 'boolean' &&
+        row.key.length <= 1024 &&
+        row.value.length <= 8192 &&
+        !/[\r\n]/.test(row.key + row.value),
+    )
+  );
+}
+
+export function jsonHeaders(headers: unknown): string | undefined {
+  return validHeaders(headers)
+    ? JSON.stringify(headers.map(({ key, value, enabled }) => ({ key, value, enabled })))
+    : undefined;
+}
+
+export function apiError(c: ApiContext, message: string, status: ErrorStatus = 400) {
+  c.header('Cache-Control', 'no-store');
+  return c.json({ error: message }, status);
+}
+
+export function existsOwnedWorkspace(id: string, userId: string): boolean {
+  return !!db.prepare('SELECT 1 FROM workspaces WHERE id=? AND owner_user_id=?').get(id, userId);
+}
+
+export function historyLimit(): number {
+  const parsed = Number(process.env.APIMAN_HISTORY_LIMIT);
+  const value = Math.floor(Number.isFinite(parsed) ? parsed : 100);
+  return Math.min(1000, Math.max(10, value));
+}

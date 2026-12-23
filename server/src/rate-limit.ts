@@ -55,6 +55,41 @@ function getRules(username: string, forwardedForHeader: string | undefined): Thr
   ];
 }
 
+function checkRule(key: string, limit: number, windowMs: number, now: number): number {
+  const row = db.prepare(
+    'SELECT fail_count AS failCount, first_failed_at AS firstFailedAt, last_failed_at AS lastFailedAt, blocked_until AS blockedUntil FROM login_attempts WHERE key = ?',
+  ).get(key) as ThrottleRow | undefined;
+  if (!row) return 0;
+  if (row.blockedUntil !== null && row.blockedUntil > now) return row.blockedUntil;
+  if (now - row.firstFailedAt < windowMs && row.failCount >= limit) return row.firstFailedAt + windowMs;
+  return 0;
+}
+
+function recordRuleFailure(key: string, limit: number, windowMs: number, now: number): void {
+  const row = db.prepare(
+    'SELECT fail_count AS failCount, first_failed_at AS firstFailedAt, blocked_until AS blockedUntil FROM login_attempts WHERE key = ?',
+  ).get(key) as { failCount: number; firstFailedAt: number; blockedUntil: number | null } | undefined;
+  const inWindow = row !== undefined && now - row.firstFailedAt < windowMs;
+  const failCount = inWindow ? row.failCount + 1 : 1;
+  const firstFailedAt = inWindow ? row.firstFailedAt : now;
+  const existingBlock = row?.blockedUntil !== null && row?.blockedUntil !== undefined && row.blockedUntil > now
+    ? row.blockedUntil
+    : null;
+  const blockedUntil = failCount >= limit
+    ? Math.max(existingBlock ?? 0, now + windowMs)
+    : existingBlock;
+
+  db.prepare(`
+    INSERT INTO login_attempts(key, fail_count, first_failed_at, last_failed_at, blocked_until)
+    VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT(key) DO UPDATE SET
+      fail_count = excluded.fail_count,
+      first_failed_at = excluded.first_failed_at,
+      last_failed_at = excluded.last_failed_at,
+      blocked_until = excluded.blocked_until
+  `).run(key, failCount, firstFailedAt, now, blockedUntil);
+}
+
 export function checkLoginThrottle(
   username: string,
   forwardedForHeader: string | undefined,
@@ -62,24 +97,11 @@ export function checkLoginThrottle(
 ): ThrottleCheck {
   const windowMs = getWindowMs();
   const rules = getRules(username, forwardedForHeader);
-  const select = db.prepare(
-    'SELECT fail_count AS failCount, first_failed_at AS firstFailedAt, last_failed_at AS lastFailedAt, blocked_until AS blockedUntil FROM login_attempts WHERE key = ?',
-  );
 
   let maxBlockedUntil = 0;
   for (const rule of rules) {
-    const row = select.get(rule.key) as ThrottleRow | undefined;
-    if (!row) continue;
-
-    if (row.blockedUntil !== null && row.blockedUntil > now) {
-      if (row.blockedUntil > maxBlockedUntil) maxBlockedUntil = row.blockedUntil;
-      continue;
-    }
-
-    if (now - row.firstFailedAt < windowMs && row.failCount >= rule.limit) {
-      const until = row.firstFailedAt + windowMs;
-      if (until > maxBlockedUntil) maxBlockedUntil = until;
-    }
+    const blockedUntil = checkRule(rule.key, rule.limit, windowMs, now);
+    if (blockedUntil > maxBlockedUntil) maxBlockedUntil = blockedUntil;
   }
 
   if (maxBlockedUntil > now) {
@@ -99,35 +121,10 @@ export function recordLoginFailure(
 ): void {
   const windowMs = getWindowMs();
   const rules = getRules(username, forwardedForHeader);
-  const select = db.prepare(
-    'SELECT fail_count AS failCount, first_failed_at AS firstFailedAt, blocked_until AS blockedUntil FROM login_attempts WHERE key = ?',
-  );
-  const upsert = db.prepare(`
-    INSERT INTO login_attempts(key, fail_count, first_failed_at, last_failed_at, blocked_until)
-    VALUES (?, ?, ?, ?, ?)
-    ON CONFLICT(key) DO UPDATE SET
-      fail_count = excluded.fail_count,
-      first_failed_at = excluded.first_failed_at,
-      last_failed_at = excluded.last_failed_at,
-      blocked_until = excluded.blocked_until
-  `);
 
   db.transaction(() => {
     for (const rule of rules) {
-      const row = select.get(rule.key) as
-        | { failCount: number; firstFailedAt: number; blockedUntil: number | null }
-        | undefined;
-      const inWindow = row !== undefined && now - row.firstFailedAt < windowMs;
-      const failCount = inWindow ? row.failCount + 1 : 1;
-      const firstFailedAt = inWindow ? row.firstFailedAt : now;
-      const existingBlock = row?.blockedUntil !== null && row?.blockedUntil !== undefined && row.blockedUntil > now
-        ? row.blockedUntil
-        : null;
-      const blockedUntil = failCount >= rule.limit
-        ? Math.max(existingBlock ?? 0, now + windowMs)
-        : existingBlock;
-
-      upsert.run(rule.key, failCount, firstFailedAt, now, blockedUntil);
+      recordRuleFailure(rule.key, rule.limit, windowMs, now);
     }
   }).immediate();
 }
@@ -150,4 +147,32 @@ export function pruneLoginAttempts(now = Date.now()): void {
   db.prepare(
     'DELETE FROM login_attempts WHERE (blocked_until IS NULL OR blocked_until <= ?) AND last_failed_at <= ?',
   ).run(now, cutoff);
+}
+
+function passwordChangeKey(userId: string): string {
+  return `pwchange:${userId}`;
+}
+
+export function checkPasswordChangeThrottle(userId: string, now = Date.now()): ThrottleCheck {
+  const blockedUntil = checkRule(passwordChangeKey(userId), getMaxAttempts(), getWindowMs(), now);
+  if (blockedUntil > now) {
+    return {
+      allowed: false,
+      retryAfterSeconds: Math.max(1, Math.ceil((blockedUntil - now) / 1000)),
+    };
+  }
+  return { allowed: true, retryAfterSeconds: 0 };
+}
+
+export function recordPasswordChangeFailure(userId: string, now = Date.now()): void {
+  const windowMs = getWindowMs();
+  const limit = getMaxAttempts();
+  const key = passwordChangeKey(userId);
+  db.transaction(() => {
+    recordRuleFailure(key, limit, windowMs, now);
+  }).immediate();
+}
+
+export function clearPasswordChangeFailures(userId: string): void {
+  db.prepare('DELETE FROM login_attempts WHERE key = ?').run(passwordChangeKey(userId));
 }

@@ -9,13 +9,14 @@ function getFocusableElements(container: HTMLElement): HTMLElement[] {
   ).filter((element) => element.offsetParent !== null);
 }
 
-function ModalFrame({
+export function ModalFrame({
   open,
   role,
   labelledBy,
   describedBy,
   onClose,
   initialFocusRef,
+  className = 'panel w-full max-w-sm shadow-2xl',
   children,
 }: {
   open: boolean;
@@ -24,6 +25,8 @@ function ModalFrame({
   describedBy?: string;
   onClose: () => void;
   initialFocusRef: { current: HTMLElement | null };
+  /** Classes for the dialog panel; defaults to a small centered panel. */
+  className?: string;
   children: ReactNode;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -39,6 +42,10 @@ function ModalFrame({
     });
 
     function onKeyDown(event: KeyboardEvent) {
+      // Only the topmost (last in document order) modal handles keys, so nested dialogs close one at a time.
+      const modals = document.querySelectorAll('[data-apiman-modal="true"]');
+      if (modals.length > 0 && modals[modals.length - 1] !== containerRef.current) return;
+
       if (event.key === 'Escape') {
         event.preventDefault();
         event.stopPropagation();
@@ -89,9 +96,10 @@ function ModalFrame({
         ref={containerRef}
         role={role}
         aria-modal="true"
+        data-apiman-modal="true"
         aria-labelledby={labelledBy}
         aria-describedby={describedBy}
-        className="panel w-full max-w-sm shadow-2xl"
+        className={className}
       >
         {children}
       </div>

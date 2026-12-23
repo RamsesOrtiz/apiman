@@ -2,65 +2,66 @@ import process from 'node:process';
 import crypto from 'node:crypto';
 import { serve } from '@hono/node-server';
 import { Hono } from 'hono';
+import type { Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { cors } from 'hono/cors';
 import {
   AuthConfigError,
   AuthUnauthorizedError,
+  assertTokenSecretConfigured,
+  authenticateCredentials,
   issueBearerToken,
+  tokenTtlSeconds,
   verifyBearerHeader,
   initializeUsers,
   getUserByUsername,
   writeAudit,
 } from './auth.js';
-import { loadLocalEnv } from './env.js';
 import {
   MAX_REQUEST_BODY_BYTES,
+  ProxyAbortedError,
   ProxyUpstreamError,
   ProxyValidationError,
   executeProxyRequest,
 } from './proxy.js';
 import type { ExecuteRequest, TokenRequest } from './types.js';
-import { db } from './db.js';
-import { closeDatabase } from './db.js';
+import { db, closeDatabase } from './db.js';
 import { applyMigrations } from './migrations.js';
 import { createDataApi } from './data-api.js';
+import { historyLimit } from './routes/shared.js';
 import {
   checkLoginThrottle,
   clearLoginFailures,
   pruneLoginAttempts,
   recordLoginFailure,
 } from './rate-limit.js';
+import { encryptAuthConfig, substituteRequestPayload, validateAuthConfig } from './auth-config.js';
+import {
+  ALLOWED_UI_ORIGINS,
+  SESSION_COOKIE,
+  deleteSession,
+  hashSessionId,
+  isLocalUiRequest,
+  readSessionId,
+  resolveActiveSession,
+} from './session.js';
 
-loadLocalEnv();
+// paths.ts loads .env at import time before reading APIMAN_DB_PATH / APIMAN_USERS_FILE.
 await applyMigrations();
 await initializeUsers();
 
-const app = new Hono();
-
-const ALLOWED_ORIGINS = ['http://localhost:5173', 'http://127.0.0.1:5173'];
-const SESSION_COOKIE = 'apiman_session';
-
-function isLocalUiRequest(origin: string | undefined, clientHeader: string | undefined): boolean {
-  return typeof origin === 'string' && ALLOWED_ORIGINS.includes(origin) && clientHeader === 'local-ui';
+interface AppVariables {
+  /** Authenticated user for `/api/execute`, resolved once by its auth middleware. */
+  executeUserId: string;
+  /** True when `/api/execute` was authenticated through the local UI session cookie. */
+  executeViaUiSession: boolean;
 }
 
-function readSessionId(cookieHeader: string | undefined): string | undefined {
-  const prefix = `${SESSION_COOKIE}=`;
-  return cookieHeader
-    ?.split(';')
-    .map((part) => part.trim())
-    .find((part) => part.startsWith(prefix))
-    ?.slice(prefix.length);
-}
+const app = new Hono<{ Variables: AppVariables }>();
 
 function sessionCookie(value: string, requestUrl: string): string {
   const secure = new URL(requestUrl).protocol === 'https:' ? '; Secure' : '';
   return `${SESSION_COOKIE}=${value}; HttpOnly; SameSite=Strict; Path=/api${secure}`;
-}
-
-function hashSessionId(id: string): string {
-  return crypto.createHash('sha256').update(id).digest('hex');
 }
 
 function removeExpiredSessions(): void {
@@ -73,26 +74,40 @@ removeExpiredSessions();
 const sessionPruner = setInterval(removeExpiredSessions, 15 * 60_000);
 sessionPruner.unref();
 
-function findSession(rawId: string | undefined) {
-  if (!rawId) return undefined;
-  return db.prepare(`SELECT s.id, s.expires_at AS expiresAt, s.last_seen_at AS lastSeenAt,
-    u.id AS userId, u.username, u.display_name AS displayName, u.role, u.is_active AS isActive
-    FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id = ?`).get(hashSessionId(rawId)) as {
-      id: string; expiresAt: number; lastSeenAt: number; userId: string; username: string;
-      displayName: string; role: 'admin' | 'user'; isActive: number;
-    } | undefined;
-}
-
 function recordFailedAuthAttempt(username: string, forwardedFor: string | undefined): void {
   recordLoginFailure(username, forwardedFor);
   writeAudit('auth.login_failed', null, getUserByUsername(username)?.id ?? null);
 }
 
+function readCredentials(body: unknown): { username: string; password: string } | null {
+  if (!body || typeof body !== 'object') return null;
+  const { username, password } = body as Partial<TokenRequest>;
+  if (typeof username !== 'string' || typeof password !== 'string' || !username.trim() || !password) return null;
+  return { username: username.trim(), password };
+}
+
+function authErrorResponse(c: Context, err: unknown) {
+  if (err instanceof AuthConfigError) return c.json({ error: err.message }, 503);
+  if (err instanceof AuthUnauthorizedError) return c.json({ error: err.message }, 401);
+  return c.json({ error: 'Unauthorized.' }, 401);
+}
+
+function truncateUtf8(input: string, maxBytes: number): { value: string; truncated: boolean } {
+  const raw = Buffer.from(input, 'utf8');
+  if (raw.length <= maxBytes) return { value: input, truncated: false };
+  let end = Math.max(0, maxBytes);
+  // Step back past any continuation bytes (10xxxxxx) to avoid splitting a multi-byte character.
+  while (end > 0 && (raw[end]! & 0xc0) === 0x80) end -= 1;
+  return { value: raw.subarray(0, end).toString('utf8'), truncated: true };
+}
+
+let warnedHistoryAuthEncryption = false;
+
 app.use(
   '/api/*',
   cors({
-    origin: ALLOWED_ORIGINS,
-    allowMethods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
+    origin: [...ALLOWED_UI_ORIGINS],
+    allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     allowHeaders: ['Content-Type', 'Authorization', 'X-Apiman-Client'],
   }),
 );
@@ -113,33 +128,25 @@ app.post(
     onError: (c) => c.json({ error: 'Request payload exceeds maximum allowed size.' }, 413),
   }),
   async (c) => {
-    let body: TokenRequest;
+    let body: unknown;
     try {
-      body = await c.req.json<TokenRequest>();
+      body = await c.req.json<unknown>();
     } catch {
       return c.json({ error: 'Invalid JSON request body.' }, 400);
     }
 
-    if (
-      !body ||
-      typeof body !== 'object' ||
-      typeof body.username !== 'string' ||
-      typeof body.password !== 'string' ||
-      !body.username.trim() ||
-      !body.password
-    ) {
-      return c.json({ error: 'Both username and password are required.' }, 400);
-    }
+    const credentials = readCredentials(body);
+    if (!credentials) return c.json({ error: 'Both username and password are required.' }, 400);
 
+    const { username, password } = credentials;
+    const forwardedFor = c.req.header('x-forwarded-for');
     try {
-      const username = body.username.trim();
-      const forwardedFor = c.req.header('x-forwarded-for');
       const throttle = checkLoginThrottle(username, forwardedFor);
       if (!throttle.allowed) {
         c.header('Retry-After', String(throttle.retryAfterSeconds));
         return c.json({ error: 'Too many sign-in attempts. Try again in 15 minutes.' }, 429);
       }
-      const tokenResponse = await issueBearerToken(username, body.password);
+      const tokenResponse = await issueBearerToken(username, password);
       clearLoginFailures(username, forwardedFor);
       c.header('Cache-Control', 'no-store');
       return c.json(tokenResponse, 200);
@@ -148,7 +155,7 @@ app.post(
         return c.json({ error: err.message }, 503);
       }
       if (err instanceof AuthUnauthorizedError) {
-        recordFailedAuthAttempt(body.username.trim(), c.req.header('x-forwarded-for'));
+        recordFailedAuthAttempt(username, forwardedFor);
         return c.json({ error: err.message }, 401);
       }
       return c.json({ error: 'Unexpected authentication error.' }, 500);
@@ -158,31 +165,23 @@ app.post(
 
 app.post(
   '/api/execute',
+  // Authenticate before reading the (potentially large) body, and resolve the user exactly once.
   async (c, next) => {
     try {
       const authorization = c.req.header('authorization');
       if (authorization) {
-        verifyBearerHeader(authorization);
+        c.set('executeUserId', verifyBearerHeader(authorization).user.id);
+        c.set('executeViaUiSession', false);
       } else if (isLocalUiRequest(c.req.header('origin'), c.req.header('x-apiman-client'))) {
-        const sessionId = readSessionId(c.req.header('cookie'));
-        const session = findSession(sessionId);
-        if (!session || session.expiresAt <= Date.now() || session.isActive !== 1) {
-          if (sessionId) db.prepare('DELETE FROM sessions WHERE id = ?').run(hashSessionId(sessionId));
-          throw new AuthUnauthorizedError('Login session expired. Please sign in again.');
-        }
-        if (Date.now() - session.lastSeenAt >= 60_000) db.prepare('UPDATE sessions SET last_seen_at = ? WHERE id = ?').run(Date.now(), session.id);
-        if (authorization) verifyBearerHeader(authorization);
+        const session = resolveActiveSession(readSessionId(c.req.header('cookie')));
+        if (!session) throw new AuthUnauthorizedError('Login session expired. Please sign in again.');
+        c.set('executeUserId', session.userId);
+        c.set('executeViaUiSession', true);
       } else {
         throw new AuthUnauthorizedError('Missing or invalid Authorization header.');
       }
     } catch (err) {
-      if (err instanceof AuthConfigError) {
-        return c.json({ error: err.message }, 503);
-      }
-      if (err instanceof AuthUnauthorizedError) {
-        return c.json({ error: err.message }, 401);
-      }
-      return c.json({ error: 'Unauthorized.' }, 401);
+      return authErrorResponse(c, err);
     }
     await next();
   },
@@ -203,44 +202,55 @@ app.post(
       return c.json({ error: 'Request body must be a JSON object.' }, 400);
     }
 
+    const userId = c.get('executeUserId');
     try {
-      const result = await executeProxyRequest(payload);
-      const isUiSession = !c.req.header('authorization') && isLocalUiRequest(c.req.header('origin'), c.req.header('x-apiman-client'));
-      if (isUiSession) {
-        const rawId = readSessionId(c.req.header('cookie'));
-        const session = findSession(rawId);
-        if (session) {
+      const authCheck = validateAuthConfig(payload.auth);
+      if (!authCheck.ok) return c.json({ error: authCheck.reason }, 400);
+
+      const substitutedPayload = substituteRequestPayload({ ...payload, auth: authCheck.auth }, userId);
+      const result = await executeProxyRequest(substitutedPayload, c.req.raw.signal);
+
+      if (c.get('executeViaUiSession')) {
+        try {
+          const headers = Array.isArray(payload.requestHeaders)
+            ? payload.requestHeaders.slice(0, 100).flatMap((header) => header && typeof header.key === 'string' && typeof header.value === 'string' && typeof header.enabled === 'boolean' ? [{ key: header.key, value: header.value, enabled: header.enabled }] : [])
+            : Object.entries(payload.headers ?? {}).map(([key, value]) => ({ key, value, enabled: true }));
+          const maxBodyBytes = Math.max(0, Number(process.env.APIMAN_HISTORY_MAX_BODY_BYTES) || 1_048_576);
+          const { value: savedBody, truncated } = truncateUtf8(result.body, maxBodyBytes);
+          const historyId = crypto.randomUUID();
+          const requestBody = typeof payload.body === 'string' ? payload.body : '';
+          let authEncrypted: string | null = null;
           try {
-            const headers = Array.isArray(payload.requestHeaders)
-              ? payload.requestHeaders.slice(0, 100).flatMap((header) => header && typeof header.key === 'string' && typeof header.value === 'string' && typeof header.enabled === 'boolean' ? [{ key: header.key, value: header.value, enabled: header.enabled }] : [])
-              : Object.entries(payload.headers ?? {}).map(([key, value]) => ({ key, value, enabled: true }));
-            const rawBody = Buffer.from(result.body, 'utf8');
-            const maxBodyBytes = Math.max(0, Number(process.env.APIMAN_HISTORY_MAX_BODY_BYTES) || 1_048_576);
-            const truncated = rawBody.length > maxBodyBytes;
-            const savedBody = truncated ? rawBody.subarray(0, maxBodyBytes).toString('utf8') : result.body;
-            const historyId = crypto.randomUUID();
-            const configuredHistoryLimit = Number(process.env.APIMAN_HISTORY_LIMIT);
-            const historyLimit = Math.min(1000, Math.max(10, Math.floor(Number.isFinite(configuredHistoryLimit) ? configuredHistoryLimit : 100)));
-            const requestBody = typeof payload.body === 'string' ? payload.body : '';
-            db.transaction(() => {
-              db.prepare(`INSERT INTO request_history(id, user_id, workspace_id, method, url, headers_json, body,
-                allow_private_network, response_status, response_status_text, response_time_ms, response_size_bytes,
-                response_headers_json, response_body, response_body_truncated, created_at)
-                VALUES (?, ?, (SELECT id FROM workspaces WHERE owner_user_id=? AND is_default=1 LIMIT 1), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-                .run(historyId, session.userId, session.userId, payload.method, payload.url, JSON.stringify(headers), requestBody,
-                  payload.allowPrivateNetwork ? 1 : 0, result.status, result.statusText, result.timeMs, result.sizeBytes,
-                  JSON.stringify(result.headers), savedBody, truncated ? 1 : 0, new Date().toISOString());
-              db.prepare(`DELETE FROM request_history WHERE user_id=? AND id NOT IN
-                (SELECT id FROM request_history WHERE user_id=? ORDER BY created_at DESC LIMIT ?)`).run(session.userId, session.userId, historyLimit);
-            }).immediate();
-            return c.json({ ...result, historyId }, 200);
-          } catch (historyError) {
-            console.error('Could not record request history:', historyError instanceof Error ? historyError.message : 'unknown error');
+            authEncrypted = encryptAuthConfig(authCheck.auth);
+          } catch {
+            authEncrypted = null;
+            if (!warnedHistoryAuthEncryption) {
+              warnedHistoryAuthEncryption = true;
+              console.warn('Request auth was not stored in history because field encryption is not configured. Set APIMAN_DATA_KEY in .env.');
+            }
           }
+          db.transaction(() => {
+            db.prepare(`INSERT INTO request_history(id, user_id, workspace_id, method, url, headers_json, body,
+              allow_private_network, auth_encrypted, response_status, response_status_text, response_time_ms, response_size_bytes,
+              response_headers_json, response_body, response_body_truncated, created_at)
+              VALUES (?, ?, (SELECT id FROM workspaces WHERE owner_user_id=? AND is_default=1 LIMIT 1), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+              .run(historyId, userId, userId, payload.method, payload.url, JSON.stringify(headers), requestBody,
+                payload.allowPrivateNetwork ? 1 : 0, authEncrypted, result.status, result.statusText, result.timeMs, result.sizeBytes,
+                JSON.stringify(result.headers), savedBody, truncated ? 1 : 0, new Date().toISOString());
+            // rowid breaks ties between entries created within the same millisecond.
+            db.prepare(`DELETE FROM request_history WHERE user_id=? AND id NOT IN
+              (SELECT id FROM request_history WHERE user_id=? ORDER BY created_at DESC, rowid DESC LIMIT ?)`).run(userId, userId, historyLimit());
+          }).immediate();
+          return c.json({ ...result, historyId }, 200);
+        } catch (historyError) {
+          console.error('Could not record request history:', historyError instanceof Error ? historyError.message : 'unknown error');
         }
       }
       return c.json(result, 200);
     } catch (err) {
+      if (err instanceof ProxyAbortedError) {
+        return c.json({ error: err.message }, 400);
+      }
       if (err instanceof ProxyValidationError) {
         return c.json({ error: err.message }, err.statusCode);
       }
@@ -253,14 +263,11 @@ app.post(
 );
 
 app.get('/api/auth/session', (c) => {
-  const sessionId = readSessionId(c.req.header('cookie'));
-  const session = findSession(sessionId);
-  if (session && session.expiresAt > Date.now() && session.isActive === 1) {
-    c.header('Cache-Control', 'no-store');
+  c.header('Cache-Control', 'no-store');
+  const session = resolveActiveSession(readSessionId(c.req.header('cookie')));
+  if (session) {
     return c.json({ authenticated: true, displayName: session.displayName, user: { id: session.userId, username: session.username, displayName: session.displayName, role: session.role } });
   }
-  if (sessionId) db.prepare('DELETE FROM sessions WHERE id = ?').run(hashSessionId(sessionId));
-  c.header('Cache-Control', 'no-store');
   return c.json({ authenticated: false });
 });
 
@@ -275,49 +282,41 @@ app.post(
       return c.json({ error: 'Sign-in is available only from the local apiman UI.' }, 403);
     }
 
-    let body: TokenRequest;
+    let body: unknown;
     try {
-      body = await c.req.json<TokenRequest>();
+      body = await c.req.json<unknown>();
     } catch {
       return c.json({ error: 'Invalid JSON request body.' }, 400);
     }
 
-    if (
-      !body ||
-      typeof body !== 'object' ||
-      typeof body.username !== 'string' ||
-      typeof body.password !== 'string' ||
-      !body.username.trim() ||
-      !body.password
-    ) {
-      return c.json({ error: 'Both username and password are required.' }, 400);
-    }
+    const credentials = readCredentials(body);
+    if (!credentials) return c.json({ error: 'Both username and password are required.' }, 400);
 
+    const { username, password } = credentials;
+    const forwardedFor = c.req.header('x-forwarded-for');
     try {
-      const username = body.username.trim();
-      const forwardedFor = c.req.header('x-forwarded-for');
       const throttle = checkLoginThrottle(username, forwardedFor);
       if (!throttle.allowed) {
         c.header('Retry-After', String(throttle.retryAfterSeconds));
         return c.json({ error: 'Too many sign-in attempts. Try again in 15 minutes.' }, 429);
       }
-      const tokenResponse = await issueBearerToken(username, body.password);
-      const tokenClaims = verifyBearerHeader(`Bearer ${tokenResponse.token}`);
+      assertTokenSecretConfigured();
+      const user = await authenticateCredentials(username, password);
       removeExpiredSessions();
       const sessionId = crypto.randomBytes(32).toString('base64url');
       const createdAtMs = Date.now();
       db.prepare('INSERT INTO sessions(id, user_id, expires_at, created_at, last_seen_at) VALUES (?, ?, ?, ?, ?)')
-        .run(hashSessionId(sessionId), tokenClaims.user.id, createdAtMs + tokenResponse.expiresIn * 1000, new Date(createdAtMs).toISOString(), createdAtMs);
+        .run(hashSessionId(sessionId), user.id, createdAtMs + tokenTtlSeconds() * 1000, new Date(createdAtMs).toISOString(), createdAtMs);
       clearLoginFailures(username, forwardedFor);
       c.header('Set-Cookie', sessionCookie(sessionId, c.req.url));
       c.header('Cache-Control', 'no-store');
-      return c.json({ authenticated: true, displayName: tokenClaims.user.displayName, user: { id: tokenClaims.user.id, username: tokenClaims.user.username, displayName: tokenClaims.user.displayName, role: tokenClaims.user.role } }, 200);
+      return c.json({ authenticated: true, displayName: user.displayName, user: { id: user.id, username: user.username, displayName: user.displayName, role: user.role } }, 200);
     } catch (err) {
       if (err instanceof AuthConfigError) {
         return c.json({ error: err.message }, 503);
       }
       if (err instanceof AuthUnauthorizedError) {
-        recordFailedAuthAttempt(body.username.trim(), c.req.header('x-forwarded-for'));
+        recordFailedAuthAttempt(username, forwardedFor);
         return c.json({ error: err.message }, 401);
       }
       return c.json({ error: 'Unexpected authentication error.' }, 500);
@@ -331,7 +330,7 @@ app.post('/api/auth/logout', (c) => {
   }
 
   const sessionId = readSessionId(c.req.header('cookie'));
-  if (sessionId) db.prepare('DELETE FROM sessions WHERE id = ?').run(hashSessionId(sessionId));
+  if (sessionId) deleteSession(sessionId);
   c.header('Set-Cookie', sessionCookie('', c.req.url) + '; Max-Age=0');
   c.header('Cache-Control', 'no-store');
   return c.json({ authenticated: false });

@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useId, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { RefreshCw, ShieldCheck, X } from 'lucide-react';
+import { ModalFrame } from './Modal';
 
 interface AuditItem {
   id: number;
@@ -28,6 +29,9 @@ const AUDIT_ACTIONS = [
   'user.password_reset',
   'user.password_changed',
   'history.exported',
+  'environment.created',
+  'environment.deleted',
+  'environment.variables_updated',
   'users.bootstrap_admin',
   'users.migrated_from_json',
 ] as const;
@@ -46,6 +50,7 @@ function summarizeDetails(details: Record<string, unknown>): string {
 
 export function AuditLogDialog({ onClose }: { onClose: () => void }) {
   const titleId = useId();
+  const actionSelectRef = useRef<HTMLSelectElement>(null);
   const [items, setItems] = useState<AuditItem[]>([]);
   const [action, setAction] = useState('');
   const [page, setPage] = useState(1);
@@ -95,14 +100,14 @@ export function AuditLogDialog({ onClose }: { onClose: () => void }) {
   }, [load, page, action]);
 
   return (
-    <div
-      className="fixed inset-0 z-50 grid place-items-center bg-black/65 p-3"
-      role="presentation"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose();
-      }}
+    <ModalFrame
+      open
+      role="dialog"
+      labelledBy={titleId}
+      onClose={onClose}
+      initialFocusRef={actionSelectRef}
+      className="panel flex max-h-[min(85dvh,760px)] w-full max-w-4xl flex-col overflow-hidden shadow-2xl"
     >
-      <section role="dialog" aria-modal="true" aria-labelledby={titleId} className="panel flex max-h-[min(85dvh,760px)] w-full max-w-4xl flex-col overflow-hidden shadow-2xl">
         <header className="panel-heading flex h-12 shrink-0 items-center justify-between gap-2 px-4">
           <h2 id={titleId} className="inline-flex items-center gap-2 font-semibold text-slate-100">
             <ShieldCheck size={16} aria-hidden="true" className="text-sky-300" />
@@ -128,6 +133,7 @@ export function AuditLogDialog({ onClose }: { onClose: () => void }) {
           <label className="flex items-center gap-2 text-xs text-slate-300">
             <span>Action</span>
             <select
+              ref={actionSelectRef}
               aria-label="Filter by action"
               value={action}
               onChange={(event) => { setAction(event.target.value); setPage(1); }}
@@ -214,7 +220,6 @@ export function AuditLogDialog({ onClose }: { onClose: () => void }) {
             </button>
           </div>
         </footer>
-      </section>
-    </div>
+    </ModalFrame>
   );
 }

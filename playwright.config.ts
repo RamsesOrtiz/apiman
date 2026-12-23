@@ -43,15 +43,15 @@ if (configuredBaseURL && process.env.PLAYWRIGHT_ALLOW_DB_MUTATION !== '1') {
 const uiDbPath = path.join(root, 'tmp/playwright/ui', `apiman-ui-${process.pid}.db`);
 mkdirSync(path.dirname(uiDbPath), { recursive: true });
 const reportFolder = scope === 'api'
-  ? 'api-html-report'
+  ? path.join('api', 'html-report')
   : scope === 'ui'
-    ? 'ui-html-report'
+    ? path.join('ui', 'html-report')
     : 'combined-html-report';
 
 export default defineConfig({
   testDir: './test',
   fullyParallel: false,
-  outputDir: './test-results/artifacts',
+  outputDir: './test-results/api/artifacts',
   preserveOutput: 'failures-only',
   reporter: [
     ['list'],
@@ -64,7 +64,7 @@ export default defineConfig({
       name: 'api',
       testDir: './test',
       testMatch: 'backend/**/*.spec.ts',
-      outputDir: './test-results/api-artifacts',
+      outputDir: './test-results/api/artifacts',
       use: { baseURL: apiBaseURL },
       ...(startApiServer && {
         webServer: {
@@ -78,6 +78,8 @@ export default defineConfig({
             PROXY_AUTH_PASSWORD: testPassword,
             PROXY_TOKEN_SECRET:
               process.env.PLAYWRIGHT_TOKEN_SECRET ?? 'playwright-test-secret-at-least-32-chars!',
+            APIMAN_DATA_KEY:
+              process.env.APIMAN_DATA_KEY ?? 'playwright-data-key-at-least-32-chars-long!',
             PROXY_TOKEN_TTL_SECONDS: tokenTtlSeconds,
             APIMAN_DB_PATH: 'tmp/playwright/apiman-test.db',
             APIMAN_USERS_IMPORT: 'off',
@@ -91,9 +93,9 @@ export default defineConfig({
       name: 'ui',
       testDir: './test/ui',
       testMatch: '**/*.spec.ts',
-      outputDir: './test-results/ui-artifacts',
+      outputDir: './test-results/ui/artifacts',
       workers: 1,
-      use: { baseURL: 'http://127.0.0.1:5173', browserName: 'chromium' },
+      use: { baseURL: 'http://127.0.0.1:5173', browserName: 'chromium', screenshot: 'only-on-failure' },
       webServer: [
         {
           command: 'npm --prefix server run dev',
@@ -106,6 +108,7 @@ export default defineConfig({
             PROXY_AUTH_USER: 'uiadmin',
             PROXY_AUTH_PASSWORD: 'ui-admin-password-123',
             PROXY_TOKEN_SECRET: 'ui-playwright-test-secret-at-least-32-chars',
+            APIMAN_DATA_KEY: 'ui-playwright-data-key-at-least-32-chars-long!',
             APIMAN_DB_PATH: uiDbPath,
             APIMAN_USERS_IMPORT: 'off',
           },

@@ -1,5 +1,6 @@
-import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
+import { useId, useRef, useState, type FormEvent } from 'react';
 import { LockKeyhole, X } from 'lucide-react';
+import { ModalFrame } from './Modal';
 
 export function ChangePasswordDialog({ onClose }: { onClose: () => void }) {
   const titleId = useId();
@@ -10,19 +11,6 @@ export function ChangePasswordDialog({ onClose }: { onClose: () => void }) {
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
   const [busy, setBusy] = useState(false);
-
-  useEffect(() => {
-    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const frame = window.requestAnimationFrame(() => {
-      currentInputRef.current?.focus();
-    });
-    return () => {
-      window.cancelAnimationFrame(frame);
-      if (previousFocus && previousFocus.isConnected) {
-        previousFocus.focus();
-      }
-    };
-  }, []);
 
   function clearFields() {
     setCurrentPassword('');
@@ -83,14 +71,13 @@ export function ChangePasswordDialog({ onClose }: { onClose: () => void }) {
   }
 
   return (
-    <div
-      className="fixed inset-0 z-50 grid place-items-center bg-black/65 p-4"
-      role="presentation"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) handleClose();
-      }}
+    <ModalFrame
+      open
+      role="dialog"
+      labelledBy={titleId}
+      onClose={handleClose}
+      initialFocusRef={currentInputRef}
     >
-      <section role="dialog" aria-modal="true" aria-labelledby={titleId} className="panel w-full max-w-sm shadow-2xl">
         <header className="panel-heading flex items-center justify-between gap-2 px-4 py-3">
           <h2 id={titleId} className="inline-flex items-center gap-2 text-sm font-semibold text-slate-100">
             <LockKeyhole size={15} aria-hidden="true" className="text-sky-300" />
@@ -169,7 +156,6 @@ export function ChangePasswordDialog({ onClose }: { onClose: () => void }) {
             </button>
           </div>
         </form>
-      </section>
-    </div>
+    </ModalFrame>
   );
 }

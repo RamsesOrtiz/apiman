@@ -14,6 +14,7 @@ const blocked = staged.filter((file) => {
     || /(^|\/)dist\//.test(file)
     || /(^|\/)test-results\//.test(file)
     || /(^|\/)playwright-report\//.test(file)
+    || /(^|\/)screenshots\//.test(file)
     || (file.startsWith('tmp/') && file !== 'tmp/.gitkeep')
     || (file.startsWith('.gemini/') && file !== '.gemini/settings.json');
 });

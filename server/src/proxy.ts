@@ -1,6 +1,7 @@
 import type { LookupAddress } from 'node:dns';
 import { Agent, fetch as undiciFetch, type Response as UndiciResponse } from 'undici';
 import {
+  SENSITIVE_HEADER_NAMES,
   applyAuthHeader,
   resolveAndValidateTargetUrl,
   sanitizeHeaders,
@@ -18,6 +19,7 @@ const UPSTREAM_TIMEOUT_MS = 30_000;
 const MAX_REDIRECTS = 5;
 
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+const BODY_DESCRIBING_HEADERS = new Set(['content-type', 'content-encoding', 'content-language', 'content-location']);
 
 export class ProxyValidationError extends Error {
   readonly statusCode: 400 | 403;
@@ -34,6 +36,13 @@ export class ProxyUpstreamError extends Error {
   constructor(message: string, statusCode: 502 | 504 = 502) {
     super(message);
     this.statusCode = statusCode;
+  }
+}
+
+export class ProxyAbortedError extends Error {
+  constructor(message = 'Request cancelled by client.') {
+    super(message);
+    this.name = 'ProxyAbortedError';
   }
 }
 
@@ -109,7 +118,10 @@ function isSsrfRejection(reason: string): boolean {
  * Executes an outbound HTTP request from the local proxy with SSRF protection,
  * DNS-pinned connections, header sanitization, timeout enforcement, and timing measurement.
  */
-export async function executeProxyRequest(payload: ExecuteRequest): Promise<ExecuteResponse> {
+export async function executeProxyRequest(
+  payload: ExecuteRequest,
+  clientSignal?: AbortSignal,
+): Promise<ExecuteResponse> {
   const normalizedMethod =
     typeof payload.method === 'string' ? payload.method.trim().toUpperCase() : '';
   if (!isAllowedMethod(normalizedMethod)) {
@@ -146,6 +158,10 @@ export async function executeProxyRequest(payload: ExecuteRequest): Promise<Exec
     throw new ProxyValidationError(authCheck.reason, 400);
   }
 
+  // Credential headers (including a custom API-key header) must never follow a cross-origin redirect.
+  const crossOriginStrippedHeaders = new Set(SENSITIVE_HEADER_NAMES);
+  if (authCheck.headerName) crossOriginStrippedHeaders.add(authCheck.headerName.toLowerCase());
+
   const canSendBody = normalizedMethod !== 'GET' && normalizedMethod !== 'HEAD';
   const body = canSendBody && typeof payload.body === 'string' ? payload.body : undefined;
   if (body !== undefined && Buffer.byteLength(body, 'utf8') > MAX_REQUEST_BODY_BYTES) {
@@ -170,13 +186,15 @@ export async function executeProxyRequest(payload: ExecuteRequest): Promise<Exec
         currentAgent = null;
       }
       currentAgent = createPinnedAgent(currentAddresses);
+      const timeoutSignal = AbortSignal.timeout(UPSTREAM_TIMEOUT_MS);
+      const signal = clientSignal ? AbortSignal.any([timeoutSignal, clientSignal]) : timeoutSignal;
       response = await undiciFetch(currentUrl, {
         method: currentMethod,
         headers: currentHeaders,
         body: currentBody,
         redirect: 'manual',
         dispatcher: currentAgent,
-        signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+        signal,
       });
 
       if (!REDIRECT_STATUSES.has(response.status)) {
@@ -194,7 +212,12 @@ export async function executeProxyRequest(payload: ExecuteRequest): Promise<Exec
         throw new ProxyUpstreamError('Upstream server exceeded maximum redirect limit.');
       }
 
-      const nextUrlResolved = new URL(location, currentUrl).toString();
+      let nextUrlResolved: string;
+      try {
+        nextUrlResolved = new URL(location, currentUrl).toString();
+      } catch {
+        throw new ProxyUpstreamError('Upstream redirect has an invalid Location header.');
+      }
       const nextResolution = await resolveAndValidateTargetUrl(
         nextUrlResolved,
         allowPrivate,
@@ -206,10 +229,13 @@ export async function executeProxyRequest(payload: ExecuteRequest): Promise<Exec
         );
       }
 
-      // Strip Authorization header when redirecting to a different origin.
+      // Strip credential headers when redirecting to a different origin.
       if (nextResolution.url.origin !== currentUrl.origin) {
-        delete currentHeaders['Authorization'];
-        delete currentHeaders['authorization'];
+        for (const headerKey of Object.keys(currentHeaders)) {
+          if (crossOriginStrippedHeaders.has(headerKey.toLowerCase())) {
+            delete currentHeaders[headerKey];
+          }
+        }
       }
 
       if (
@@ -218,6 +244,11 @@ export async function executeProxyRequest(payload: ExecuteRequest): Promise<Exec
       ) {
         currentMethod = 'GET';
         currentBody = undefined;
+        for (const headerKey of Object.keys(currentHeaders)) {
+          if (BODY_DESCRIBING_HEADERS.has(headerKey.toLowerCase())) {
+            delete currentHeaders[headerKey];
+          }
+        }
       }
 
       currentUrl = nextResolution.url;
@@ -237,8 +268,11 @@ export async function executeProxyRequest(payload: ExecuteRequest): Promise<Exec
       body: bodyText,
     };
   } catch (err) {
-    if (err instanceof ProxyValidationError || err instanceof ProxyUpstreamError) {
+    if (err instanceof ProxyValidationError || err instanceof ProxyUpstreamError || err instanceof ProxyAbortedError) {
       throw err;
+    }
+    if (clientSignal?.aborted) {
+      throw new ProxyAbortedError();
     }
     if (err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError')) {
       throw new ProxyUpstreamError('Upstream request timed out.', 504);

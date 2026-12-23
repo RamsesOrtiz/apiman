@@ -27,7 +27,7 @@ function secret(): string {
 function safeEqual(a: string, b: string): boolean {
   return crypto.timingSafeEqual(crypto.createHash('sha256').update(a).digest(), crypto.createHash('sha256').update(b).digest());
 }
-function ttl(): number {
+export function tokenTtlSeconds(): number {
   const configured = process.env.PROXY_TOKEN_TTL_SECONDS;
   const parsed = Number(configured);
   return configured === undefined || configured.trim() === '' || !Number.isFinite(parsed)
@@ -105,13 +105,24 @@ export async function initializeUsers(): Promise<void> {
   }
 }
 
-export async function issueBearerToken(username: string, password: string): Promise<TokenResponse> {
+/** Throws `AuthConfigError` when the token-signing secret is missing or too short. */
+export function assertTokenSecretConfigured(): void {
+  secret();
+}
+
+/** Verifies credentials and returns the active user (without the password hash). */
+export async function authenticateCredentials(username: string, password: string): Promise<User> {
   const userCount = (db.prepare('SELECT count(*) AS count FROM users').get() as { count: number }).count;
   if (userCount === 0) throw new AuthConfigError('No users configured. Set PROXY_AUTH_USER and PROXY_AUTH_PASSWORD for first-run admin bootstrap.');
   const account = getUserByUsername(username.trim());
   const passwordOk = await verifyPassword(password, account?.passwordHash);
   if (!account || account.isActive !== 1 || !passwordOk) throw new AuthUnauthorizedError('Invalid username or password.');
-  const expiresIn = ttl(); const now = Math.floor(Date.now() / 1000);
+  return { id: account.id, username: account.username, displayName: account.displayName, role: account.role, isActive: account.isActive, authVersion: account.authVersion };
+}
+
+export async function issueBearerToken(username: string, password: string): Promise<TokenResponse> {
+  const account = await authenticateCredentials(username, password);
+  const expiresIn = tokenTtlSeconds(); const now = Math.floor(Date.now() / 1000);
   const payload: TokenPayload = { sub: account.id, iat: now, exp: now + expiresIn, jti: crypto.randomUUID(), ver: account.authVersion };
   const encoded = Buffer.from(JSON.stringify(payload)).toString('base64url');
   return { token: `${encoded}.${sign(encoded)}`, tokenType: 'Bearer', expiresIn };
