@@ -374,6 +374,13 @@ button:disabled { cursor: not-allowed; }
 .cm-content { padding-top: 8px; }
 .cm-lineNumbers .cm-gutterElement { min-width: 34px; padding-right: 10px; }
 .cm-placeholder { color: var(--placeholder) !important; }
+.cm-env-var,
+.env-var-token {
+  border-radius: 3px;
+  background: rgba(56, 189, 248, .15);
+  color: #38bdf8;
+  font-weight: 500;
+}
 
 .response-meta { border-bottom: 1px solid var(--border); }
 .header-result + .header-result { border-top: 1px solid rgba(148, 163, 184, .08); }

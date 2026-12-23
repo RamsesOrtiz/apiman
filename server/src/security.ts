@@ -18,6 +18,22 @@ const HOP_BY_HOP_HEADERS = new Set([
   'trailer',
 ]);
 
+/**
+ * Canonical list of credential-bearing header names. Used to strip secrets on
+ * cross-origin redirects and to redact history exports.
+ */
+export const SENSITIVE_HEADER_NAMES: ReadonlySet<string> = new Set([
+  'authorization',
+  'proxy-authorization',
+  'cookie',
+  'set-cookie',
+  'x-api-key',
+]);
+
+export function isSensitiveHeader(name: string): boolean {
+  return SENSITIVE_HEADER_NAMES.has(name.trim().toLowerCase());
+}
+
 const METADATA_HOSTS = new Set([
   '169.254.169.254',
   'metadata.google.internal',
@@ -262,11 +278,12 @@ export function sanitizeHeaders(
 
 /**
  * Applies structured authentication credentials onto sanitized request headers.
+ * On success, `headerName` is the header that now carries the credential.
  */
 export function applyAuthHeader(
   headers: Record<string, string>,
   auth: ProxyAuthConfig | undefined,
-): { ok: true } | { ok: false; reason: string } {
+): { ok: true; headerName?: string } | { ok: false; reason: string } {
   if (!auth || auth.type === 'none') {
     return { ok: true };
   }
@@ -276,7 +293,7 @@ export function applyAuthHeader(
       return { ok: false, reason: 'Bearer token contains invalid control characters.' };
     }
     headers['Authorization'] = `Bearer ${auth.token}`;
-    return { ok: true };
+    return { ok: true, headerName: 'Authorization' };
   }
 
   if (auth.type === 'basic') {
@@ -285,7 +302,7 @@ export function applyAuthHeader(
     }
     const encoded = Buffer.from(`${auth.username}:${auth.password}`, 'utf8').toString('base64');
     headers['Authorization'] = `Basic ${encoded}`;
-    return { ok: true };
+    return { ok: true, headerName: 'Authorization' };
   }
 
   if (auth.type === 'api-key') {
@@ -300,7 +317,7 @@ export function applyAuthHeader(
       return { ok: false, reason: `Header "${headerName}" is not permitted.` };
     }
     headers[headerName] = auth.value;
-    return { ok: true };
+    return { ok: true, headerName };
   }
 
   return { ok: false, reason: 'Unsupported authentication type.' };

@@ -14,6 +14,8 @@ import {
 import { canonicalizeJson, computeLineDiff, type DiffLine, type DiffResult } from '../utils/diff';
 
 type CompareMode = 'json' | 'txt';
+const JSON_EXTENSIONS = [json()];
+const EMPTY_EXTENSIONS: [] = [];
 
 function DiffColumn({ title, lines }: { title: string; lines: DiffLine[] }) {
   return (
@@ -130,9 +132,10 @@ export function CompareView({
     }
   }
 
+  const hasAnyInput = leftText.length > 0 || rightText.length > 0;
   const hasDiff = diff !== null;
   const noDifferences = diff !== null && !diff.tooLarge && diff.added === 0 && diff.removed === 0;
-  const extensions = mode === 'json' ? [json()] : [];
+  const extensions = mode === 'json' ? JSON_EXTENSIONS : EMPTY_EXTENSIONS;
 
   return (
     <main className="workspace flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto px-3 pt-3 sm:px-4 sm:pt-4">
@@ -183,7 +186,7 @@ export function CompareView({
           )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <button type="button" className="secondary-button !min-h-[34px] text-xs" onClick={clearBoth}>
+          <button type="button" className="secondary-button !min-h-[34px] text-xs" disabled={!hasAnyInput && !hasDiff} onClick={clearBoth}>
             <Trash2 size={14} aria-hidden="true" /> Clear both
           </button>
           {hasDiff ? (
@@ -191,7 +194,7 @@ export function CompareView({
               <Pencil size={14} aria-hidden="true" /> Edit inputs
             </button>
           ) : null}
-          <button type="button" className="send-button inline-flex min-h-[34px] items-center gap-1.5 rounded-lg px-3.5 text-xs font-semibold text-white" onClick={runCompare}>
+          <button type="button" className="send-button inline-flex min-h-[34px] items-center gap-1.5 rounded-lg px-3.5 text-xs font-semibold text-white disabled:!cursor-not-allowed disabled:opacity-45" disabled={!hasAnyInput} onClick={runCompare}>
             <GitCompareArrows size={14} aria-hidden="true" /> Compare
           </button>
         </div>

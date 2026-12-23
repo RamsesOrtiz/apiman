@@ -4,6 +4,22 @@ import tailwindcss from '@tailwindcss/vite';
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          react: ['react', 'react-dom'],
+          codemirror: [
+            '@uiw/react-codemirror',
+            '@codemirror/lang-json',
+            '@codemirror/commands',
+            '@codemirror/view',
+            '@codemirror/state',
+          ],
+        },
+      },
+    },
+  },
   server: {
     port: 5173,
     proxy: {

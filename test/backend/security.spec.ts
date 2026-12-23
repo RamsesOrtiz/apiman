@@ -1,3 +1,4 @@
+import http from 'node:http';
 import process from 'node:process';
 import { expect, test, type APIRequestContext } from '@playwright/test';
 import { TEST_SERVER_BASE_URL, TEST_SERVER_HEALTH_URL, getValidToken, testServerPortSuffix } from './support';
@@ -103,6 +104,94 @@ test.describe('Proxy Security API', () => {
         }, null, 2)),
         contentType: 'application/json',
       });
+    }
+  });
+
+  test('SEC-06: Cross-origin redirects strip Authorization, Proxy-Authorization, Cookie, and X-API-Key headers', async ({
+    request,
+  }) => {
+    const token = await getValidToken(request);
+    let capturedHeaders: http.IncomingHttpHeaders = {};
+    let sameOriginHeaders: http.IncomingHttpHeaders = {};
+
+    const targetServer = http.createServer((req, res) => {
+      capturedHeaders = req.headers;
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true }));
+    });
+    const redirectServer = http.createServer((req, res) => {
+      if (req.url === '/same-origin-final') {
+        sameOriginHeaders = req.headers;
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true }));
+        return;
+      }
+      if (req.url === '/redirect-same') {
+        res.writeHead(302, { Location: '/same-origin-final' });
+        res.end();
+        return;
+      }
+      const targetAddr = targetServer.address();
+      if (!targetAddr || typeof targetAddr === 'string') {
+        res.writeHead(500);
+        res.end();
+        return;
+      }
+      res.writeHead(302, { Location: `http://127.0.0.1:${targetAddr.port}/landed` });
+      res.end();
+    });
+
+    await new Promise<void>((resolve) => targetServer.listen(0, '127.0.0.1', resolve));
+    await new Promise<void>((resolve) => redirectServer.listen(0, '127.0.0.1', resolve));
+    const redirectAddr = redirectServer.address();
+    if (!redirectAddr || typeof redirectAddr === 'string') {
+      throw new Error('Failed to bind redirect test server');
+    }
+
+    try {
+      const sensitiveHeaders = {
+        Authorization: 'Bearer secret-token',
+        'Proxy-Authorization': 'Basic c2VjcmV0',
+        Cookie: 'session=secret-cookie',
+        'X-API-Key': 'secret-api-key',
+      };
+
+      const crossOrigin = await request.post('/api/execute', {
+        headers: { Authorization: `Bearer ${token}` },
+        data: {
+          method: 'GET',
+          url: `http://127.0.0.1:${redirectAddr.port}/redirect-cross`,
+          headers: sensitiveHeaders,
+          auth: { type: 'api-key', headerName: 'X-Custom-Token', value: 'secret-custom-token' },
+          allowPrivateNetwork: true,
+        },
+      });
+      expect(crossOrigin.status()).toBe(200);
+      expect(capturedHeaders['authorization']).toBeUndefined();
+      expect(capturedHeaders['proxy-authorization']).toBeUndefined();
+      expect(capturedHeaders['cookie']).toBeUndefined();
+      expect(capturedHeaders['x-api-key']).toBeUndefined();
+      expect(capturedHeaders['x-custom-token']).toBeUndefined();
+
+      const sameOrigin = await request.post('/api/execute', {
+        headers: { Authorization: `Bearer ${token}` },
+        data: {
+          method: 'GET',
+          url: `http://127.0.0.1:${redirectAddr.port}/redirect-same`,
+          headers: sensitiveHeaders,
+          auth: { type: 'api-key', headerName: 'X-Custom-Token', value: 'secret-custom-token' },
+          allowPrivateNetwork: true,
+        },
+      });
+      expect(sameOrigin.status()).toBe(200);
+      expect(sameOriginHeaders['authorization']).toBe('Bearer secret-token');
+      expect(sameOriginHeaders['proxy-authorization']).toBe('Basic c2VjcmV0');
+      expect(sameOriginHeaders['cookie']).toBe('session=secret-cookie');
+      expect(sameOriginHeaders['x-api-key']).toBe('secret-api-key');
+      expect(sameOriginHeaders['x-custom-token']).toBe('secret-custom-token');
+    } finally {
+      await new Promise<void>((resolve) => targetServer.close(() => resolve()));
+      await new Promise<void>((resolve) => redirectServer.close(() => resolve()));
     }
   });
 });

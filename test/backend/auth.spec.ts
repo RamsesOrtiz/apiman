@@ -261,4 +261,40 @@ test.describe('Health & Auth API', () => {
     const blocked = await request.post('/api/auth/session', { headers: UI_HEADERS, data: { username, password: 'wrong-password' } });
     expect(blocked.status()).toBe(429);
   });
+
+  test('AUTH-PW-THROTTLE-01: Five wrong currentPassword attempts throttle POST /api/account/password with 429 and Retry-After', async ({ request }) => {
+    const adminToken = await getValidToken(request);
+    const adminHeaders = { Authorization: `Bearer ${adminToken}` };
+    const username = `pwthrottle${Date.now()}`;
+    const password = 'pw-throttle-password-123';
+
+    const created = await request.post('/api/admin/users', {
+      headers: adminHeaders,
+      data: { username, displayName: 'PW Throttle User', password, role: 'user' },
+    });
+    expect(created.status()).toBe(201);
+    const userId = (await created.json()).id as string;
+
+    try {
+      const userToken = await getTokenFor(request, username, password);
+      const userHeaders = { Authorization: `Bearer ${userToken}` };
+
+      for (let i = 0; i < 5; i += 1) {
+        const res = await request.post('/api/account/password', {
+          headers: userHeaders,
+          data: { currentPassword: 'wrong-current-password', newPassword: 'new-valid-password-456' },
+        });
+        expect(res.status()).toBe(401);
+      }
+
+      const blocked = await request.post('/api/account/password', {
+        headers: userHeaders,
+        data: { currentPassword: 'wrong-current-password', newPassword: 'new-valid-password-456' },
+      });
+      expect(blocked.status()).toBe(429);
+      expect(Number(blocked.headers()['retry-after'])).toBeGreaterThan(0);
+    } finally {
+      await request.delete(`/api/admin/users/${userId}`, { headers: adminHeaders });
+    }
+  });
 });

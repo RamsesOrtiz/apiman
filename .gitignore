@@ -30,6 +30,7 @@ pnpm-debug.log*
 coverage/
 test-results/
 playwright-report/
+screenshots/
 
 # Local database files
 *.db
@@ -58,5 +59,4 @@ desktop.ini
 .playwright-cli/
 
 # Local Data
-local-data/
 db/backups/

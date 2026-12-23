@@ -91,11 +91,52 @@ test.describe('RBAC & Ownership API', () => {
 
     try {
       const secondaryAdminToken = await getTokenFor(request, secondaryAdminUsername, secondaryAdminPassword);
+      const secondaryAdminHeaders = { Authorization: `Bearer ${secondaryAdminToken}` };
+
+      // Admin cannot modify their own profile, status, role, reset password, or delete themselves.
+      const adminSelfDisable = await request.patch(`/api/admin/users/${secondaryAdminId}`, {
+        headers: secondaryAdminHeaders,
+        data: { isActive: false },
+      });
+      expect(adminSelfDisable.status()).toBe(409);
+
+      const adminSelfDemote = await request.patch(`/api/admin/users/${secondaryAdminId}`, {
+        headers: secondaryAdminHeaders,
+        data: { role: 'user' },
+      });
+      expect(adminSelfDemote.status()).toBe(409);
+
+      const adminSelfProfile = await request.patch(`/api/admin/users/${secondaryAdminId}`, {
+        headers: secondaryAdminHeaders,
+        data: { displayName: 'Changed Self' },
+      });
+      expect(adminSelfProfile.status()).toBe(409);
+
+      const adminSelfPasswordReset = await request.post(`/api/admin/users/${secondaryAdminId}/password`, {
+        headers: secondaryAdminHeaders,
+        data: { password: 'new-self-password-123' },
+      });
+      expect(adminSelfPasswordReset.status()).toBe(409);
+      expect((await adminSelfPasswordReset.json()).error).toContain('Change password');
+
       const adminSelfDelete = await request.delete(`/api/admin/users/${secondaryAdminId}`, {
-        headers: { Authorization: `Bearer ${secondaryAdminToken}` },
+        headers: secondaryAdminHeaders,
       });
       expect(adminSelfDelete.status()).toBe(409);
       expect((await adminSelfDelete.json()).error).toBe('You cannot delete your own account.');
+
+      // Another admin CAN update the secondary admin's profile and reset their password.
+      const otherAdminPatch = await request.patch(`/api/admin/users/${secondaryAdminId}`, {
+        headers: primaryAdminHeaders,
+        data: { displayName: 'Updated By Primary' },
+      });
+      expect(otherAdminPatch.status()).toBe(200);
+
+      const otherAdminPasswordReset = await request.post(`/api/admin/users/${secondaryAdminId}/password`, {
+        headers: primaryAdminHeaders,
+        data: { password: 'reset-by-primary-123' },
+      });
+      expect(otherAdminPasswordReset.status()).toBe(200);
 
       const adminList = await request.get('/api/admin/users', { headers: primaryAdminHeaders });
       expect(adminList.status()).toBe(200);

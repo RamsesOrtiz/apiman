@@ -1,0 +1,83 @@
+export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'HEAD' | 'OPTIONS';
+export type RequestTab = 'Params' | 'Auth' | 'Headers' | 'Body';
+export type ResponseTab = 'Body' | 'Headers';
+export type WorkView = 'Request' | 'Response';
+export type PageView = 'workbench' | 'compare' | 'webtoken';
+export type RailTab = 'History' | 'Saved';
+
+export type ProxyAuthConfig =
+  | { type: 'none' }
+  | { type: 'bearer'; token: string }
+  | { type: 'basic'; username: string; password: string }
+  | { type: 'api-key'; headerName: string; value: string };
+
+export interface EnvironmentSummary {
+  id: string;
+  name: string;
+  isActive: number;
+  variableCount: number;
+}
+
+export interface EnvironmentVariable {
+  id: string;
+  key: string;
+  value: string;
+  hasValue?: boolean;
+  isSecret: boolean;
+  enabled: boolean;
+  sortOrder?: number;
+  keepExisting?: boolean;
+}
+
+export interface KeyValueRow {
+  id: string;
+  key: string;
+  value: string;
+  enabled: boolean;
+}
+
+export interface ProxyResponse {
+  status: number;
+  statusText: string;
+  timeMs: number;
+  sizeBytes: number;
+  headers: Record<string, string>;
+  body: string;
+}
+
+export interface HistoryItem {
+  id: string;
+  method: HttpMethod;
+  url: string;
+  status: number;
+  timeMs: number;
+  response?: ProxyResponse;
+  headers?: KeyValueRow[];
+  auth?: ProxyAuthConfig;
+  body?: string;
+  allowPrivateNetwork?: boolean;
+  responseBodyTruncated?: boolean;
+}
+
+export interface SavedSummary {
+  id: string;
+  name: string;
+  method: HttpMethod;
+  url: string;
+  collectionId: string | null;
+  sortOrder: number;
+}
+
+export interface SavedCollection {
+  id: string;
+  name: string;
+  sortOrder: number;
+}
+
+export interface AdminUser {
+  id: string;
+  username: string;
+  displayName: string;
+  role: 'admin' | 'user';
+  isActive: number;
+}
