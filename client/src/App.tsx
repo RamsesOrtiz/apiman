@@ -11,13 +11,18 @@ import CodeMirror, { type ReactCodeMirrorRef } from '@uiw/react-codemirror';
 import { json } from '@codemirror/lang-json';
 import { isolateHistory } from '@codemirror/commands';
 import {
+  ArrowDown,
+  ArrowUp,
   Braces,
   Check,
   AlignLeft,
   ChevronDown,
   Clock3,
   Copy,
+  Download,
   FilePlus2,
+  GitCompareArrows,
+  GripVertical,
   Info,
   ListFilter,
   LockKeyhole,
@@ -33,6 +38,11 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { ConfirmModal, PromptModal } from './components/Modal';
+import { ChangePasswordDialog } from './components/ChangePasswordDialog';
+import { ExportHistoryModal } from './components/ExportHistoryModal';
+import { AuditLogDialog } from './components/AuditLogDialog';
+import { CompareView } from './components/CompareView';
 
 type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'HEAD' | 'OPTIONS';
 type RequestTab = 'Params' | 'Headers' | 'Body';
@@ -68,8 +78,8 @@ interface HistoryItem {
   responseBodyTruncated?: boolean;
 }
 
-interface SavedSummary { id: string; name: string; method: HttpMethod; url: string; collectionId: string | null }
-interface SavedCollection { id: string; name: string }
+interface SavedSummary { id: string; name: string; method: HttpMethod; url: string; collectionId: string | null; sortOrder: number }
+interface SavedCollection { id: string; name: string; sortOrder: number }
 type RailTab = 'History' | 'Saved';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -125,6 +135,30 @@ function newRow(): KeyValueRow {
 function defaultHeaders(): KeyValueRow[] {
   return [{ id: crypto.randomUUID(), key: 'Accept', value: 'application/json', enabled: true }];
 }
+
+function buildRequestFingerprint(values: {
+  method: HttpMethod;
+  url: string;
+  headers: KeyValueRow[];
+  body: string;
+  allowPrivateNetwork: boolean;
+}): string {
+  return JSON.stringify([
+    values.method,
+    values.url,
+    values.headers.map((row) => [row.key, row.value, row.enabled]),
+    values.body,
+    values.allowPrivateNetwork,
+  ]);
+}
+
+const DEFAULT_REQUEST_SNAPSHOT = buildRequestFingerprint({
+  method: 'GET',
+  url: DEFAULT_URL,
+  headers: defaultHeaders(),
+  body: '',
+  allowPrivateNetwork: false,
+});
 
 function prettyBody(body: string): string {
   try {
@@ -231,8 +265,13 @@ function App() {
   const [loadedSavedRequestId, setLoadedSavedRequestId] = useState<string | null>(null);
   const [loadedSavedName, setLoadedSavedName] = useState('');
   const [loadedSavedSnapshot, setLoadedSavedSnapshot] = useState('');
+  const [saveBusy, setSaveBusy] = useState(false);
+  const [currentUserId, setCurrentUserId] = useState<string | null>(null);
   const [userRole, setUserRole] = useState<'admin' | 'user'>('user');
   const [usersDialogOpen, setUsersDialogOpen] = useState(false);
+  const [auditDialogOpen, setAuditDialogOpen] = useState(false);
+  const [changePasswordOpen, setChangePasswordOpen] = useState(false);
+  const [exportHistoryOpen, setExportHistoryOpen] = useState(false);
   const [selectedHistoryId, setSelectedHistoryId] = useState<string | null>(null);
   const [selectedHistoryTruncated, setSelectedHistoryTruncated] = useState(false);
   const [sessionChecked, setSessionChecked] = useState(false);
@@ -243,11 +282,32 @@ function App() {
   const [loginPassword, setLoginPassword] = useState('');
   const [loginError, setLoginError] = useState('');
   const [loginBusy, setLoginBusy] = useState(false);
+  const [rateLimitedUsername, setRateLimitedUsername] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [copied, setCopied] = useState(false);
   const [historyRailOpen, setHistoryRailOpen] = useState(true);
   const [historyDrawerOpen, setHistoryDrawerOpen] = useState(false);
   const [workView, setWorkView] = useState<WorkView>('Request');
+  const [pageView, setPageView] = useState<'workbench' | 'compare'>('workbench');
+  const [compareIncomingLeft, setCompareIncomingLeft] = useState<string | null>(null);
+  const [confirmDialog, setConfirmDialog] = useState<{
+    title: string;
+    description: string;
+    confirmLabel: string;
+    tone?: 'danger' | 'default';
+    onConfirm: () => Promise<void>;
+  } | null>(null);
+  const [confirmBusy, setConfirmBusy] = useState(false);
+  const [promptDialog, setPromptDialog] = useState<{
+    title: string;
+    label: string;
+    initialValue?: string;
+    placeholder?: string;
+    maxLength?: number;
+    submitLabel: string;
+    onSubmit: (value: string) => Promise<void>;
+  } | null>(null);
+  const [promptBusy, setPromptBusy] = useState(false);
 
   const isWide = useMediaQuery('(min-width: 1280px)');
   const urlInputRef = useRef<HTMLInputElement>(null);
@@ -261,11 +321,12 @@ function App() {
     void fetch('/api/auth/session', { cache: 'no-store' })
       .then(async (result) => {
         if (!result.ok) throw new Error('Could not check the sign-in session.');
-        const payload = (await result.json()) as { authenticated?: boolean; displayName?: string; user?: { role?: string } };
+        const payload = (await result.json()) as { authenticated?: boolean; displayName?: string; user?: { id?: string; role?: string } };
         if (active) {
           setAuthenticated(payload.authenticated === true);
           if (payload.authenticated === true && payload.displayName) setDisplayName(payload.displayName);
           if (payload.authenticated === true) {
+            setCurrentUserId(typeof payload.user?.id === 'string' ? payload.user.id : null);
             setUserRole(payload.user?.role === 'admin' ? 'admin' : 'user');
             void loadHistory();
             void loadSavedData();
@@ -302,6 +363,9 @@ function App() {
         setHistoryDrawerOpen(false);
         setAccountMenuOpen(false);
         setUsersDialogOpen(false);
+        setAuditDialogOpen(false);
+        setChangePasswordOpen(false);
+        setExportHistoryOpen(false);
       }
     }
     window.addEventListener('keydown', onKeyDown, true);
@@ -381,8 +445,27 @@ function App() {
   }
 
   function requestFingerprint(values = { method, url, headers, body: requestBody, allowPrivateNetwork }) {
-    return JSON.stringify([values.method, values.url, values.headers.map((row) => [row.key, row.value, row.enabled]), values.body, values.allowPrivateNetwork]);
+    return buildRequestFingerprint(values);
   }
+
+  const currentSnapshot = requestFingerprint();
+  const hasRequestUrl = url.trim().length > 0;
+  const hasUnsavedChanges = loadedSavedRequestId !== null && loadedSavedSnapshot !== currentSnapshot;
+  const isUntouchedNewRequest = loadedSavedRequestId === null && selectedHistoryId === null && currentSnapshot === DEFAULT_REQUEST_SNAPSHOT;
+  const canSave = loadedSavedRequestId !== null
+    ? hasUnsavedChanges && hasRequestUrl && !saveBusy
+    : hasRequestUrl && !isUntouchedNewRequest && !saveBusy;
+  const saveButtonTitle = saveBusy
+    ? 'Saving request…'
+    : loadedSavedRequestId !== null
+      ? !hasRequestUrl
+        ? 'Enter a request URL to update'
+        : hasUnsavedChanges
+          ? `Update request (${isMac ? '⌘' : 'Ctrl'}+S)`
+          : 'No unsaved changes'
+      : canSave
+        ? `Save request (${isMac ? '⌘' : 'Ctrl'}+S)`
+        : 'Enter or modify a request to save';
 
   async function restoreSavedRequest(id: string) {
     try {
@@ -402,6 +485,7 @@ function App() {
   }
 
   async function saveRequest() {
+    if (!canSave) return;
     if (!workspaceId) { setRequestError('Saved requests are not ready yet.'); return; }
     let requestName = loadedSavedName;
     if (!loadedSavedRequestId || !requestName) {
@@ -409,6 +493,7 @@ function App() {
       catch { requestName = `${method} request`; }
     }
     const payload = { name: requestName, method, url, headers, body: requestBody, allowPrivateNetwork };
+    setSaveBusy(true);
     try {
       const result = loadedSavedRequestId
         ? await fetch(`/api/requests/${encodeURIComponent(loadedSavedRequestId)}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json', 'X-Apiman-Client': 'local-ui' }, body: JSON.stringify(payload) })
@@ -422,23 +507,42 @@ function App() {
       setLoadedSavedSnapshot(requestFingerprint());
       setRequestError(''); setRailTab('Saved'); await loadSavedData();
     } catch (error) { setRequestError(error instanceof Error ? error.message : 'Could not save this request.'); }
+    finally { setSaveBusy(false); }
   }
 
-  async function addCollection() {
+  function addCollection() {
     if (!workspaceId) return;
-    const collectionName = window.prompt('Collection name');
-    if (!collectionName?.trim()) return;
-    const result = await fetch(`/api/workspaces/${encodeURIComponent(workspaceId)}/collections`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Apiman-Client': 'local-ui' }, body: JSON.stringify({ name: collectionName.trim() }) });
-    if (!result.ok) { setRequestError('Could not create this collection.'); return; }
-    await loadSavedData();
+    setPromptDialog({
+      title: 'New collection',
+      label: 'Collection name',
+      placeholder: 'e.g. Auth',
+      maxLength: 120,
+      submitLabel: 'Create',
+      onSubmit: async (collectionName) => {
+        const result = await fetch(`/api/workspaces/${encodeURIComponent(workspaceId)}/collections`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Apiman-Client': 'local-ui' },
+          body: JSON.stringify({ name: collectionName }),
+        });
+        if (!result.ok) { setRequestError('Could not create this collection.'); return; }
+        await loadSavedData();
+      },
+    });
   }
 
-  async function deleteSaved(id: string) {
-    if (!window.confirm('Delete this saved request?')) return;
-    const result = await fetch(`/api/requests/${encodeURIComponent(id)}`, { method: 'DELETE', headers: { 'X-Apiman-Client': 'local-ui' } });
-    if (!result.ok) { setRequestError('Could not delete this saved request.'); return; }
-    if (loadedSavedRequestId === id) { setLoadedSavedRequestId(null); setLoadedSavedName(''); setLoadedSavedSnapshot(''); }
-    await loadSavedData();
+  function deleteSaved(id: string) {
+    setConfirmDialog({
+      title: 'Delete saved request?',
+      description: 'This saved request will be permanently removed from your workspace.',
+      confirmLabel: 'Delete request',
+      tone: 'danger',
+      onConfirm: async () => {
+        const result = await fetch(`/api/requests/${encodeURIComponent(id)}`, { method: 'DELETE', headers: { 'X-Apiman-Client': 'local-ui' } });
+        if (!result.ok) { setRequestError('Could not delete this saved request.'); return; }
+        if (loadedSavedRequestId === id) { setLoadedSavedRequestId(null); setLoadedSavedName(''); setLoadedSavedSnapshot(''); }
+        await loadSavedData();
+      },
+    });
   }
 
   async function moveSaved(id: string, collectionId: string | null) {
@@ -447,20 +551,86 @@ function App() {
     await loadSavedData();
   }
 
-  async function renameCollection(id: string) {
-    const current = collections.find((item) => item.id === id);
-    const nextName = current ? window.prompt('Collection name', current.name) : null;
-    if (!nextName?.trim()) return;
-    const result = await fetch(`/api/collections/${encodeURIComponent(id)}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json', 'X-Apiman-Client': 'local-ui' }, body: JSON.stringify({ name: nextName.trim() }) });
-    if (!result.ok) { setRequestError('Could not rename this collection.'); return; }
-    await loadSavedData();
+  async function reorderCollections(orderedIds: string[]) {
+    if (!workspaceId) return;
+    const previous = collections;
+    const byId = new Map(collections.map((item) => [item.id, item]));
+    setCollections(
+      orderedIds
+        .map((id, index) => {
+          const item = byId.get(id);
+          return item ? { ...item, sortOrder: index } : null;
+        })
+        .filter((item): item is SavedCollection => item !== null),
+    );
+    const result = await fetch(`/api/workspaces/${encodeURIComponent(workspaceId)}/collections/reorder`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Apiman-Client': 'local-ui' },
+      body: JSON.stringify({ orderedIds }),
+    });
+    if (!result.ok) {
+      setCollections(previous);
+      setRequestError('Could not reorder collections.');
+      await loadSavedData();
+    }
   }
 
-  async function deleteCollection(id: string) {
-    if (!window.confirm('Delete this collection? Its saved requests will remain under Uncategorized.')) return;
-    const result = await fetch(`/api/collections/${encodeURIComponent(id)}`, { method: 'DELETE', headers: { 'X-Apiman-Client': 'local-ui' } });
-    if (!result.ok) { setRequestError('Could not delete this collection.'); return; }
-    await loadSavedData();
+  async function reorderRequests(collectionId: string | null, orderedIds: string[]) {
+    if (!workspaceId) return;
+    const previous = savedRequests;
+    const orderMap = new Map(orderedIds.map((id, index) => [id, index]));
+    const next = savedRequests
+      .map((item) => {
+        const nextOrder = orderMap.get(item.id);
+        return nextOrder !== undefined ? { ...item, collectionId, sortOrder: nextOrder } : item;
+      })
+      .sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name));
+    setSavedRequests(next);
+    const result = await fetch(`/api/workspaces/${encodeURIComponent(workspaceId)}/requests/reorder`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Apiman-Client': 'local-ui' },
+      body: JSON.stringify({ collectionId, orderedIds }),
+    });
+    if (!result.ok) {
+      setSavedRequests(previous);
+      setRequestError('Could not reorder saved requests.');
+      await loadSavedData();
+    }
+  }
+
+  function renameCollection(id: string) {
+    const current = collections.find((item) => item.id === id);
+    if (!current) return;
+    setPromptDialog({
+      title: 'Rename collection',
+      label: 'Collection name',
+      initialValue: current.name,
+      maxLength: 120,
+      submitLabel: 'Rename',
+      onSubmit: async (nextName) => {
+        const result = await fetch(`/api/collections/${encodeURIComponent(id)}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json', 'X-Apiman-Client': 'local-ui' },
+          body: JSON.stringify({ name: nextName }),
+        });
+        if (!result.ok) { setRequestError('Could not rename this collection.'); return; }
+        await loadSavedData();
+      },
+    });
+  }
+
+  function deleteCollection(id: string) {
+    setConfirmDialog({
+      title: 'Delete collection?',
+      description: 'Its saved requests will remain under Uncategorized.',
+      confirmLabel: 'Delete collection',
+      tone: 'danger',
+      onConfirm: async () => {
+        const result = await fetch(`/api/collections/${encodeURIComponent(id)}`, { method: 'DELETE', headers: { 'X-Apiman-Client': 'local-ui' } });
+        if (!result.ok) { setRequestError('Could not delete this collection.'); return; }
+        await loadSavedData();
+      },
+    });
   }
 
   async function restoreRequest(item: HistoryItem) {
@@ -515,6 +685,8 @@ function App() {
 
   async function signIn(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    const normalizedUsername = loginUsername.trim().toLowerCase();
+    if (loginBusy || (rateLimitedUsername !== null && normalizedUsername === rateLimitedUsername)) return;
     setLoginBusy(true);
     setLoginError('');
     try {
@@ -528,8 +700,13 @@ function App() {
       });
       const payload = (await result.json()) as { authenticated?: boolean; error?: string };
       if (!result.ok || payload.authenticated !== true) {
+        if (result.status === 429) {
+          setRateLimitedUsername(normalizedUsername);
+        }
         throw new Error(payload.error ?? `Sign-in failed (${result.status}).`);
       }
+
+      setRateLimitedUsername(null);
 
       const refreshedSession = await fetch('/api/auth/session', { cache: 'no-store' });
       const refreshedPayload = (await refreshedSession.json()) as {
@@ -557,6 +734,7 @@ function App() {
       });
       if (!result.ok) throw new Error('Could not sign out. Please try again.');
       setAuthenticated(false);
+      setCurrentUserId(null);
       setDisplayName('User');
       setAccountMenuOpen(false);
       setResponse(null);
@@ -572,19 +750,34 @@ function App() {
     }
   }
 
-  async function deleteHistory(id: string) {
-    if (!window.confirm('Delete this history entry?')) return;
-    const result = await fetch(`/api/history/${encodeURIComponent(id)}`, { method: 'DELETE', headers: { 'X-Apiman-Client': 'local-ui' } });
-    if (!result.ok) { setRequestError('Could not delete this history entry.'); return; }
-    setHistory((items) => items.filter((item) => item.id !== id));
-    if (selectedHistoryId === id) { setSelectedHistoryId(null); setSelectedHistoryTruncated(false); }
+  function deleteHistory(id: string) {
+    setConfirmDialog({
+      title: 'Delete history entry?',
+      description: 'This entry will be permanently removed from your request history.',
+      confirmLabel: 'Delete entry',
+      tone: 'danger',
+      onConfirm: async () => {
+        const result = await fetch(`/api/history/${encodeURIComponent(id)}`, { method: 'DELETE', headers: { 'X-Apiman-Client': 'local-ui' } });
+        if (!result.ok) { setRequestError('Could not delete this history entry.'); return; }
+        setHistory((items) => items.filter((item) => item.id !== id));
+        if (selectedHistoryId === id) { setSelectedHistoryId(null); setSelectedHistoryTruncated(false); }
+      },
+    });
   }
 
-  async function clearHistory() {
-    if (history.length && !window.confirm('Delete all saved request history on this computer?')) return;
-    const result = await fetch('/api/history', { method: 'DELETE', headers: { 'X-Apiman-Client': 'local-ui' } });
-    if (!result.ok) { setRequestError('Could not clear request history.'); return; }
-    setHistory([]); setSelectedHistoryId(null); setSelectedHistoryTruncated(false);
+  function clearHistory() {
+    if (!history.length) return;
+    setConfirmDialog({
+      title: 'Clear all history?',
+      description: 'Delete all saved request history on this computer? This cannot be undone.',
+      confirmLabel: 'Clear history',
+      tone: 'danger',
+      onConfirm: async () => {
+        const result = await fetch('/api/history', { method: 'DELETE', headers: { 'X-Apiman-Client': 'local-ui' } });
+        if (!result.ok) { setRequestError('Could not clear request history.'); return; }
+        setHistory([]); setSelectedHistoryId(null); setSelectedHistoryTruncated(false);
+      },
+    });
   }
 
   async function sendRequest() {
@@ -686,11 +879,13 @@ function App() {
   }
 
   if (!authenticated) {
+    const rateLimited = rateLimitedUsername !== null && loginUsername.trim().toLowerCase() === rateLimitedUsername;
     return <LoginScreen
       username={loginUsername}
       password={loginPassword}
       error={loginError}
       busy={loginBusy}
+      rateLimited={rateLimited}
       onUsernameChange={setLoginUsername}
       onPasswordChange={setLoginPassword}
       onSubmit={signIn}
@@ -704,10 +899,11 @@ function App() {
     selectedId: selectedHistoryId,
     onQueryChange: setQuery,
     onSelect: restoreRequest,
+    onExport: () => setExportHistoryOpen(true),
     onClear: () => { void clearHistory(); },
     onDelete: (id: string) => { void deleteHistory(id); },
   };
-  const savedPanelProps = { requests: savedRequests, collections, selectedId: loadedSavedRequestId, onSelect: (id: string) => { void restoreSavedRequest(id); }, onDelete: (id: string) => { void deleteSaved(id); }, onMove: (id: string, collectionId: string | null) => { void moveSaved(id, collectionId); }, onRenameCollection: (id: string) => { void renameCollection(id); }, onDeleteCollection: (id: string) => { void deleteCollection(id); }, onAddCollection: () => { void addCollection(); } };
+  const savedPanelProps = { requests: savedRequests, collections, selectedId: loadedSavedRequestId, onSelect: (id: string) => { void restoreSavedRequest(id); }, onDelete: (id: string) => { void deleteSaved(id); }, onMove: (id: string, collectionId: string | null) => { void moveSaved(id, collectionId); }, onReorderCollections: (orderedIds: string[]) => { void reorderCollections(orderedIds); }, onReorderRequests: (collectionId: string | null, orderedIds: string[]) => { void reorderRequests(collectionId, orderedIds); }, onRenameCollection: (id: string) => { void renameCollection(id); }, onDeleteCollection: (id: string) => { void deleteCollection(id); }, onAddCollection: () => { void addCollection(); } };
   const historyVisible = isWide ? historyRailOpen : historyDrawerOpen;
   const initials = displayName.trim().split(/\s+/).slice(0, 2).map((part) => Array.from(part)[0]).join('').toUpperCase();
 
@@ -729,6 +925,24 @@ function App() {
             <p className="text-sm font-semibold text-slate-100">APIman</p>
             <p className="hidden text-xs text-slate-400 sm:block">Local API workbench</p>
           </div>
+          <nav aria-label="Workspace view" className="ml-2 inline-flex rounded-lg border border-white/10 bg-[var(--surface-inset)] p-0.5">
+            <button
+              type="button"
+              aria-pressed={pageView === 'workbench'}
+              onClick={() => setPageView('workbench')}
+              className={`rounded-md px-2.5 py-1 text-xs font-medium ${pageView === 'workbench' ? 'bg-slate-700/80 text-white' : 'text-slate-400 hover:text-slate-100'}`}
+            >
+              Workbench
+            </button>
+            <button
+              type="button"
+              aria-pressed={pageView === 'compare'}
+              onClick={() => setPageView('compare')}
+              className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium ${pageView === 'compare' ? 'bg-slate-700/80 text-white' : 'text-slate-400 hover:text-slate-100'}`}
+            >
+              <GitCompareArrows size={13} aria-hidden="true" /> Compare
+            </button>
+          </nav>
         </div>
         <div className="relative" onBlur={(event) => {
           if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
@@ -754,6 +968,8 @@ function App() {
                 <p className="truncate text-sm font-medium text-slate-100">{displayName}</p>
               </div>
               {userRole === 'admin' && <button type="button" role="menuitem" className="menu-item mt-1 text-slate-200 hover:bg-white/[0.06]" onClick={() => { setUsersDialogOpen(true); setAccountMenuOpen(false); }}><Rows3 size={16} aria-hidden="true" /> Users</button>}
+              {userRole === 'admin' && <button type="button" role="menuitem" className="menu-item mt-1 text-slate-200 hover:bg-white/[0.06]" onClick={() => { setAuditDialogOpen(true); setAccountMenuOpen(false); }}><ShieldCheck size={16} aria-hidden="true" /> Audit log</button>}
+              <button type="button" role="menuitem" className="menu-item mt-1 text-slate-200 hover:bg-white/[0.06]" onClick={() => { setChangePasswordOpen(true); setAccountMenuOpen(false); }}><LockKeyhole size={16} aria-hidden="true" /> Change password</button>
               <button type="button" role="menuitem" className="menu-item mt-1 text-rose-200 hover:bg-rose-400/10" onClick={() => void signOut()}>
                 <LogOut size={16} aria-hidden="true" /> Log out
               </button>
@@ -762,7 +978,7 @@ function App() {
         </div>
       </header>
 
-      <div className="flex min-h-0 flex-1">
+      <div className={`min-h-0 flex-1 ${pageView === 'workbench' ? 'flex' : 'hidden'}`}>
         {isWide && historyRailOpen && (
           <aside id="history-rail" aria-label="Request history" className="sidebar flex w-[236px] shrink-0 flex-col">
             <RailTabs active={railTab} onChange={setRailTab} />
@@ -841,9 +1057,9 @@ function App() {
                 <button type="button" className="secondary-button" onClick={startNewRequest}>
                   <FilePlus2 size={16} aria-hidden="true" /> <span>New<span className="sr-only sm:not-sr-only"> request</span></span>
                 </button>
-                <button type="button" className="secondary-button" onClick={() => void saveRequest()} aria-keyshortcuts="Control+S Meta+S" title={`Save request (${isMac ? '⌘' : 'Ctrl'}+S)`}>
-                  <Check size={16} aria-hidden="true" /> <span>{loadedSavedRequestId ? 'Update' : 'Save'}</span>
-                  {loadedSavedRequestId && loadedSavedSnapshot !== requestFingerprint() && <span className="ml-0.5 h-1.5 w-1.5 rounded-full bg-amber-300" aria-label="Unsaved changes" />}
+                <button type="button" className="secondary-button" disabled={!canSave} onClick={() => void saveRequest()} aria-keyshortcuts="Control+S Meta+S" title={saveButtonTitle}>
+                  {saveBusy ? <span className="spinner !h-3.5 !w-3.5" aria-hidden="true" /> : <Check size={16} aria-hidden="true" />} <span>{loadedSavedRequestId ? 'Update' : 'Save'}</span>
+                  {hasUnsavedChanges && <span className="ml-0.5 h-1.5 w-1.5 rounded-full bg-amber-300" aria-label="Unsaved changes" />}
                 </button>
                 <PrivateNetworkControl allowed={allowPrivateNetwork} onChange={setAllowPrivateNetwork} />
               </div>
@@ -970,10 +1186,21 @@ function App() {
                 {(response || requestError) && (
                   <div className="flex items-center gap-1">
                     {response && responseTab === 'Body' && (
-                      <button type="button" onClick={() => void copyResponse()} className="ghost-button" aria-label="Copy response body">
-                        {copied ? <Check size={16} aria-hidden="true" /> : <Copy size={16} aria-hidden="true" />}
-                        {copied ? 'Copied' : 'Copy'}
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => { setCompareIncomingLeft(responseBody); setPageView('compare'); }}
+                          className="ghost-button"
+                          aria-label="Compare response body"
+                        >
+                          <GitCompareArrows size={16} aria-hidden="true" />
+                          <span className="hidden sm:inline">Compare</span>
+                        </button>
+                        <button type="button" onClick={() => void copyResponse()} className="ghost-button" aria-label="Copy response body">
+                          {copied ? <Check size={16} aria-hidden="true" /> : <Copy size={16} aria-hidden="true" />}
+                          {copied ? 'Copied' : 'Copy'}
+                        </button>
+                      </>
                     )}
                     <IconButton label="Clear response" onClick={() => { setResponse(null); setRequestError(''); setSelectedHistoryId(null); }}>
                       <X size={16} />
@@ -1037,7 +1264,52 @@ function App() {
           </div>
         </main>
       </div>
-      {usersDialogOpen && <UsersDialog onClose={() => setUsersDialogOpen(false)} />}
+      <div className={`min-h-0 flex-1 ${pageView === 'compare' ? 'flex' : 'hidden'}`}>
+        <CompareView
+          incomingLeft={compareIncomingLeft}
+          onConsumeIncomingLeft={() => setCompareIncomingLeft(null)}
+        />
+      </div>
+      {usersDialogOpen && <UsersDialog currentUserId={currentUserId} onClose={() => setUsersDialogOpen(false)} />}
+      {auditDialogOpen && <AuditLogDialog onClose={() => setAuditDialogOpen(false)} />}
+      {changePasswordOpen && <ChangePasswordDialog onClose={() => setChangePasswordOpen(false)} />}
+      {exportHistoryOpen && <ExportHistoryModal count={history.length} onClose={() => setExportHistoryOpen(false)} />}
+      <ConfirmModal
+        open={confirmDialog !== null}
+        title={confirmDialog?.title ?? ''}
+        description={confirmDialog?.description ?? ''}
+        confirmLabel={confirmDialog?.confirmLabel ?? 'Confirm'}
+        tone={confirmDialog?.tone}
+        busy={confirmBusy}
+        onCancel={() => { if (!confirmBusy) setConfirmDialog(null); }}
+        onConfirm={() => {
+          if (!confirmDialog || confirmBusy) return;
+          setConfirmBusy(true);
+          void confirmDialog.onConfirm().finally(() => {
+            setConfirmBusy(false);
+            setConfirmDialog(null);
+          });
+        }}
+      />
+      <PromptModal
+        open={promptDialog !== null}
+        title={promptDialog?.title ?? ''}
+        label={promptDialog?.label ?? ''}
+        initialValue={promptDialog?.initialValue}
+        placeholder={promptDialog?.placeholder}
+        maxLength={promptDialog?.maxLength}
+        submitLabel={promptDialog?.submitLabel}
+        busy={promptBusy}
+        onCancel={() => { if (!promptBusy) setPromptDialog(null); }}
+        onSubmit={(value) => {
+          if (!promptDialog || promptBusy) return;
+          setPromptBusy(true);
+          void promptDialog.onSubmit(value).finally(() => {
+            setPromptBusy(false);
+            setPromptDialog(null);
+          });
+        }}
+      />
     </div>
   );
 }
@@ -1168,12 +1440,66 @@ function RailTabs({ active, onChange }: { active: RailTab; onChange: (tab: RailT
   </div>;
 }
 
-function SavedPanel({ requests, collections, selectedId, onSelect, onDelete, onMove, onRenameCollection, onDeleteCollection, onAddCollection, onClose }: {
+function SavedPanel({ requests, collections, selectedId, onSelect, onDelete, onMove, onReorderCollections, onReorderRequests, onRenameCollection, onDeleteCollection, onAddCollection, onClose }: {
   requests: SavedSummary[]; collections: SavedCollection[]; selectedId: string | null;
   onSelect: (id: string) => void; onDelete: (id: string) => void; onMove: (id: string, collectionId: string | null) => void;
+  onReorderCollections: (orderedIds: string[]) => void; onReorderRequests: (collectionId: string | null, orderedIds: string[]) => void;
   onRenameCollection: (id: string) => void; onDeleteCollection: (id: string) => void; onAddCollection: () => void; onClose?: () => void;
 }) {
+  const [dragState, setDragState] = useState<{ kind: 'collection' | 'request'; id: string; collectionId: string | null } | null>(null);
+  const [dropTarget, setDropTarget] = useState<string | null>(null);
   const groups = [...collections.map((collection) => ({ id: collection.id, name: collection.name })), { id: null, name: 'Uncategorized' }];
+
+  function swapIds(ids: string[], fromIndex: number, toIndex: number): string[] {
+    if (toIndex < 0 || toIndex >= ids.length) return ids;
+    const copy = [...ids];
+    const [moved] = copy.splice(fromIndex, 1);
+    if (moved === undefined) return ids;
+    copy.splice(toIndex, 0, moved);
+    return copy;
+  }
+
+  function handleCollectionDrop(targetCollectionId: string) {
+    if (!dragState) return;
+    if (dragState.kind === 'collection') {
+      const ids = collections.map((c) => c.id);
+      const fromIndex = ids.indexOf(dragState.id);
+      const toIndex = ids.indexOf(targetCollectionId);
+      if (fromIndex !== -1 && toIndex !== -1 && fromIndex !== toIndex) {
+        onReorderCollections(swapIds(ids, fromIndex, toIndex));
+      }
+    } else if (dragState.kind === 'request') {
+      const targetIds = requests.filter((r) => r.collectionId === targetCollectionId && r.id !== dragState.id).map((r) => r.id);
+      onReorderRequests(targetCollectionId, [...targetIds, dragState.id]);
+    }
+    setDragState(null);
+    setDropTarget(null);
+  }
+
+  function handleUncategorizedDrop() {
+    if (dragState?.kind === 'request') {
+      const targetIds = requests.filter((r) => r.collectionId === null && r.id !== dragState.id).map((r) => r.id);
+      onReorderRequests(null, [...targetIds, dragState.id]);
+    }
+    setDragState(null);
+    setDropTarget(null);
+  }
+
+  function handleRequestDrop(targetCollectionId: string | null, targetRequestId: string) {
+    if (!dragState || dragState.kind !== 'request' || dragState.id === targetRequestId) {
+      setDragState(null);
+      setDropTarget(null);
+      return;
+    }
+    const targetIds = requests.filter((r) => r.collectionId === targetCollectionId && r.id !== dragState.id).map((r) => r.id);
+    const insertAt = targetIds.indexOf(targetRequestId);
+    if (insertAt === -1) return;
+    targetIds.splice(insertAt, 0, dragState.id);
+    onReorderRequests(targetCollectionId, targetIds);
+    setDragState(null);
+    setDropTarget(null);
+  }
+
   return <>
     <div className="flex h-12 shrink-0 items-center justify-between gap-2 pl-4 pr-2">
       <h2 className="text-sm font-semibold text-slate-200">Saved {requests.length > 0 && <span className="font-normal text-slate-400">({requests.length})</span>}</h2>
@@ -1182,15 +1508,117 @@ function SavedPanel({ requests, collections, selectedId, onSelect, onDelete, onM
     <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
       {requests.length || collections.length ? groups.map((group) => {
         const entries = requests.filter((item) => item.collectionId === group.id);
+        const collectionIndex = group.id !== null ? collections.findIndex((c) => c.id === group.id) : -1;
+        const collectionDropKey = `col:${group.id ?? 'uncategorized'}`;
         return <section key={group.id ?? 'uncategorized'} className="mb-3">
-          <div className="flex items-center justify-between px-2.5 py-1.5"><h3 className="text-xs font-semibold uppercase tracking-wide text-slate-400">{group.name}</h3>{group.id !== null && <span className="flex gap-1"><button type="button" className="text-xs text-slate-400 hover:text-slate-100" onClick={() => onRenameCollection(group.id as string)} aria-label={`Rename collection ${group.name}`}>Rename</button><button type="button" className="text-xs text-rose-300 hover:text-rose-100" onClick={() => onDeleteCollection(group.id as string)} aria-label={`Delete collection ${group.name}`}>Delete</button></span>}</div>
-          {entries.length ? <ul>{entries.map((item) => <li key={item.id} className="group relative">
-            <button type="button" onClick={() => onSelect(item.id)} aria-current={selectedId === item.id ? 'true' : undefined} className={`history-item flex w-full items-start gap-2 rounded-lg px-2.5 py-2 pr-8 text-left ${selectedId === item.id ? 'history-selected' : ''}`}>
-              <span className={`mt-0.5 w-[52px] shrink-0 rounded px-1 py-0.5 text-center text-[11px] font-bold ring-1 ${methodStyles[item.method]}`}>{item.method}</span>
-              <span className="min-w-0 flex-1"><span className="block truncate text-sm text-slate-100">{item.name}</span><span className="block truncate font-mono text-xs text-slate-400" title={item.url}>{item.url}</span></span>
-            </button>
-            <div className="flex items-center gap-1 px-2 pb-1"><label className="sr-only" htmlFor={`collection-${item.id}`}>Move {item.name} to collection</label><select id={`collection-${item.id}`} value={item.collectionId ?? ''} onChange={(event) => onMove(item.id, event.target.value || null)} className="min-w-0 flex-1 bg-transparent text-xs text-slate-400"><option value="">Uncategorized</option>{collections.map((collection) => <option key={collection.id} value={collection.id} className="bg-slate-900 text-slate-200">{collection.name}</option>)}</select><button type="button" onClick={() => onDelete(item.id)} aria-label={`Delete saved request ${item.name}`} className="rounded p-1 text-slate-400 hover:bg-rose-400/10 hover:text-rose-200"><Trash2 size={14} aria-hidden="true" /></button></div>
-          </li>)}</ul> : <p className="px-2.5 pb-2 text-xs text-slate-500">No requests in this collection.</p>}
+          <div
+            draggable={group.id !== null}
+            onDragStart={(event) => {
+              if (group.id === null) return;
+              event.dataTransfer.effectAllowed = 'move';
+              event.dataTransfer.setData('text/plain', group.id);
+              setDragState({ kind: 'collection', id: group.id, collectionId: null });
+            }}
+            onDragOver={(event) => {
+              if (!dragState) return;
+              if (dragState.kind === 'collection' && group.id === null) return;
+              event.preventDefault();
+              setDropTarget(collectionDropKey);
+            }}
+            onDragLeave={() => { if (dropTarget === collectionDropKey) setDropTarget(null); }}
+            onDrop={(event) => {
+              event.preventDefault();
+              if (group.id !== null) handleCollectionDrop(group.id);
+              else handleUncategorizedDrop();
+            }}
+            onDragEnd={() => { setDragState(null); setDropTarget(null); }}
+            className={`flex items-center justify-between gap-1 rounded px-1.5 py-1.5 ${dropTarget === collectionDropKey ? 'bg-sky-500/15 ring-1 ring-sky-400/50' : ''}`}
+          >
+            <div className="flex min-w-0 items-center gap-1">
+              {group.id !== null && <GripVertical size={13} className="shrink-0 cursor-grab text-slate-500 active:cursor-grabbing" aria-hidden="true" />}
+              <h3 className="truncate text-xs font-semibold uppercase tracking-wide text-slate-400">{group.name}</h3>
+            </div>
+            {group.id !== null && (
+              <span className="flex shrink-0 items-center gap-0.5">
+                <button
+                  type="button"
+                  disabled={collectionIndex <= 0}
+                  onClick={() => onReorderCollections(swapIds(collections.map((c) => c.id), collectionIndex, collectionIndex - 1))}
+                  aria-label={`Move collection ${group.name} up`}
+                  className="rounded p-0.5 text-slate-400 hover:bg-white/[0.08] hover:text-slate-100 disabled:opacity-30"
+                >
+                  <ArrowUp size={13} aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  disabled={collectionIndex >= collections.length - 1}
+                  onClick={() => onReorderCollections(swapIds(collections.map((c) => c.id), collectionIndex, collectionIndex + 1))}
+                  aria-label={`Move collection ${group.name} down`}
+                  className="rounded p-0.5 text-slate-400 hover:bg-white/[0.08] hover:text-slate-100 disabled:opacity-30"
+                >
+                  <ArrowDown size={13} aria-hidden="true" />
+                </button>
+                <button type="button" className="ml-0.5 text-[11px] text-slate-400 hover:text-slate-100" onClick={() => onRenameCollection(group.id as string)} aria-label={`Rename collection ${group.name}`}>Rename</button>
+                <button type="button" className="ml-0.5 text-[11px] text-rose-300 hover:text-rose-100" onClick={() => onDeleteCollection(group.id as string)} aria-label={`Delete collection ${group.name}`}>Delete</button>
+              </span>
+            )}
+          </div>
+          {entries.length ? <ul>{entries.map((item, entryIndex) => {
+            const reqDropKey = `req:${item.id}`;
+            return <li
+              key={item.id}
+              draggable
+              onDragStart={(event) => {
+                event.stopPropagation();
+                event.dataTransfer.effectAllowed = 'move';
+                event.dataTransfer.setData('text/plain', item.id);
+                setDragState({ kind: 'request', id: item.id, collectionId: item.collectionId });
+              }}
+              onDragOver={(event) => {
+                if (!dragState || dragState.kind !== 'request' || dragState.id === item.id) return;
+                event.preventDefault();
+                event.stopPropagation();
+                setDropTarget(reqDropKey);
+              }}
+              onDragLeave={() => { if (dropTarget === reqDropKey) setDropTarget(null); }}
+              onDrop={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                handleRequestDrop(group.id, item.id);
+              }}
+              onDragEnd={() => { setDragState(null); setDropTarget(null); }}
+              className={`group relative rounded-lg ${dropTarget === reqDropKey ? 'border-t-2 border-sky-400' : ''}`}
+            >
+              <button type="button" onClick={() => onSelect(item.id)} aria-current={selectedId === item.id ? 'true' : undefined} className={`history-item flex w-full items-start gap-1.5 rounded-lg px-2 py-2 text-left ${selectedId === item.id ? 'history-selected' : ''}`}>
+                <GripVertical size={13} className="mt-1 shrink-0 cursor-grab text-slate-500 active:cursor-grabbing" aria-hidden="true" />
+                <span className={`mt-0.5 w-[50px] shrink-0 rounded px-1 py-0.5 text-center text-[11px] font-bold ring-1 ${methodStyles[item.method]}`}>{item.method}</span>
+                <span className="min-w-0 flex-1"><span className="block truncate text-sm text-slate-100">{item.name}</span><span className="block truncate font-mono text-xs text-slate-400" title={item.url}>{item.url}</span></span>
+              </button>
+              <div className="flex items-center gap-0.5 px-2 pb-1">
+                <label className="sr-only" htmlFor={`collection-${item.id}`}>Move {item.name} to collection</label>
+                <select id={`collection-${item.id}`} value={item.collectionId ?? ''} onChange={(event) => onMove(item.id, event.target.value || null)} className="min-w-0 flex-1 bg-transparent text-xs text-slate-400"><option value="">Uncategorized</option>{collections.map((collection) => <option key={collection.id} value={collection.id} className="bg-slate-900 text-slate-200">{collection.name}</option>)}</select>
+                <button
+                  type="button"
+                  disabled={entryIndex <= 0}
+                  onClick={() => onReorderRequests(group.id, swapIds(entries.map((r) => r.id), entryIndex, entryIndex - 1))}
+                  aria-label={`Move request ${item.name} up`}
+                  className="rounded p-1 text-slate-400 hover:bg-white/[0.08] hover:text-slate-100 disabled:opacity-30"
+                >
+                  <ArrowUp size={13} aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  disabled={entryIndex >= entries.length - 1}
+                  onClick={() => onReorderRequests(group.id, swapIds(entries.map((r) => r.id), entryIndex, entryIndex + 1))}
+                  aria-label={`Move request ${item.name} down`}
+                  className="rounded p-1 text-slate-400 hover:bg-white/[0.08] hover:text-slate-100 disabled:opacity-30"
+                >
+                  <ArrowDown size={13} aria-hidden="true" />
+                </button>
+                <button type="button" onClick={() => onDelete(item.id)} aria-label={`Delete saved request ${item.name}`} className="rounded p-1 text-slate-400 hover:bg-rose-400/10 hover:text-rose-200"><Trash2 size={14} aria-hidden="true" /></button>
+              </div>
+            </li>;
+          })}</ul> : <p className="px-2.5 pb-2 text-xs text-slate-500">No requests in this collection.</p>}
         </section>;
       }) : <div className="px-3 py-8 text-center"><Rows3 size={18} className="mx-auto mb-2 text-slate-500" aria-hidden="true" /><p className="text-sm text-slate-300">No saved requests</p><p className="mt-1 text-xs leading-5 text-slate-400">Use Save in the request bar to keep a request here.</p></div>}
     </div>
@@ -1204,6 +1632,7 @@ function HistoryPanel({
   selectedId,
   onQueryChange,
   onSelect,
+  onExport,
   onClear,
   onDelete,
   onClose,
@@ -1215,6 +1644,7 @@ function HistoryPanel({
   selectedId: string | null;
   onQueryChange: (value: string) => void;
   onSelect: (item: HistoryItem) => void;
+  onExport: () => void;
   onClear: () => void;
   onDelete: (id: string) => void;
   onClose?: () => void;
@@ -1227,6 +1657,9 @@ function HistoryPanel({
           History {total > 0 && <span className="font-normal text-slate-400">({total})</span>}
         </h2>
         <div className="flex items-center gap-0.5">
+          <IconButton label="Export history" onClick={onExport} disabled={total === 0}>
+            <Download size={16} />
+          </IconButton>
           <IconButton label="Clear history" onClick={onClear} disabled={total === 0}>
             <Trash2 size={16} />
           </IconButton>
@@ -1294,7 +1727,7 @@ function HistoryPanel({
 }
 
 interface AdminUser { id: string; username: string; displayName: string; role: 'admin' | 'user'; isActive: number }
-function UsersDialog({ onClose }: { onClose: () => void }) {
+function UsersDialog({ currentUserId, onClose }: { currentUserId: string | null; onClose: () => void }) {
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [error, setError] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
@@ -1304,6 +1737,8 @@ function UsersDialog({ onClose }: { onClose: () => void }) {
   const [newRole, setNewRole] = useState<'admin' | 'user'>('user');
   const [resetUserId, setResetUserId] = useState<string | null>(null);
   const [resetPassword, setResetPassword] = useState('');
+  const [pendingDeleteUser, setPendingDeleteUser] = useState<AdminUser | null>(null);
+  const [deleteBusy, setDeleteBusy] = useState(false);
   async function reload() {
     const result = await fetch('/api/admin/users', { cache: 'no-store', headers: { 'X-Apiman-Client': 'local-ui' } });
     if (!result.ok) { setError('Could not load users.'); return; }
@@ -1325,8 +1760,31 @@ function UsersDialog({ onClose }: { onClose: () => void }) {
       <header className="panel-heading flex h-12 shrink-0 items-center justify-between px-4"><h2 id="users-title" className="font-semibold">Users</h2><div className="flex items-center gap-1"><button type="button" className="secondary-button" onClick={() => setCreateOpen((open) => !open)}><Plus size={15} /> Add user</button><IconButton label="Close users" onClick={onClose}><X size={16} /></IconButton></div></header>
       {error && <p role="alert" className="mx-3 mt-3 rounded border border-rose-400/30 bg-rose-500/10 p-2 text-sm text-rose-100">{error}</p>}
       {createOpen && <form onSubmit={(event) => void addUser(event)} className="grid gap-2 border-b border-white/10 p-3 sm:grid-cols-2"><label className="text-xs text-slate-300">Username<input className="form-input mt-1" value={newUsername} onChange={(event) => setNewUsername(event.target.value)} autoComplete="off" required /></label><label className="text-xs text-slate-300">Display name<input className="form-input mt-1" value={newDisplayName} onChange={(event) => setNewDisplayName(event.target.value)} required /></label><label className="text-xs text-slate-300">Initial password<input className="form-input mt-1" type="password" minLength={8} maxLength={256} value={newPassword} onChange={(event) => setNewPassword(event.target.value)} autoComplete="new-password" required /></label><label className="text-xs text-slate-300">Role<select className="form-input mt-1" value={newRole} onChange={(event) => setNewRole(event.target.value as 'admin' | 'user')}><option value="user">User</option><option value="admin">Admin</option></select></label><button type="submit" className="send-button h-10 rounded-lg text-sm font-semibold sm:col-span-2">Create user</button></form>}
-      <div className="min-h-0 flex-1 overflow-auto p-3"><ul className="space-y-2">{users.map((user) => <li key={user.id} className="rounded-lg border border-white/10 p-3"><div className="flex flex-wrap items-start justify-between gap-3"><div className="min-w-0"><p className="truncate text-sm font-medium">{user.displayName} <span className="text-slate-400">@{user.username}</span></p><p className="mt-1 text-xs text-slate-400">{user.role} · {user.isActive ? 'Active' : 'Disabled'}</p></div><div className="flex flex-wrap gap-1"><button type="button" className="text-button" onClick={() => void mutate(`/api/admin/users/${user.id}`, 'PATCH', { isActive: !user.isActive })}>{user.isActive ? 'Disable' : 'Enable'}</button><button type="button" className="text-button" onClick={() => setResetUserId((current) => current === user.id ? null : user.id)}>Reset password</button><button type="button" className="text-button" onClick={() => void mutate(`/api/admin/users/${user.id}`, 'PATCH', { role: user.role === 'admin' ? 'user' : 'admin' })}>{user.role === 'admin' ? 'Make user' : 'Make admin'}</button><button type="button" className="text-button text-rose-200" onClick={() => { if (window.confirm(`Delete ${user.username} and their saved data?`)) void mutate(`/api/admin/users/${user.id}`, 'DELETE'); }}>Delete</button></div></div>{resetUserId === user.id && <form className="mt-3 flex flex-wrap gap-2" onSubmit={(event) => { event.preventDefault(); void mutate(`/api/admin/users/${user.id}/password`, 'POST', { password: resetPassword }).then(() => { setResetUserId(null); setResetPassword(''); }); }}><label className="sr-only" htmlFor={`reset-password-${user.id}`}>New password for {user.username}</label><input id={`reset-password-${user.id}`} className="form-input min-w-0 flex-1" type="password" autoComplete="new-password" minLength={8} maxLength={256} value={resetPassword} onChange={(event) => setResetPassword(event.target.value)} placeholder="New password" required /><button type="submit" className="secondary-button">Reset</button></form>}</li>)}</ul></div>
+      <div className="min-h-0 flex-1 overflow-auto p-3"><ul className="space-y-2">{users.map((user) => {
+        const isSelf = currentUserId !== null && user.id === currentUserId;
+        const selfDeleteTipId = `self-delete-tip-${user.id}`;
+        const selfDeleteMessage = "You can't delete the account you're currently signed in with.";
+        return <li key={user.id} className="rounded-lg border border-white/10 p-3"><div className="flex flex-wrap items-start justify-between gap-3"><div className="min-w-0"><p className="truncate text-sm font-medium">{user.displayName} <span className="text-slate-400">@{user.username}</span>{isSelf && <span className="ml-1.5 rounded bg-sky-500/15 px-1.5 py-0.5 text-[11px] font-medium text-sky-200">You</span>}</p><p className="mt-1 text-xs text-slate-400">{user.role} · {user.isActive ? 'Active' : 'Disabled'}</p></div><div className="flex flex-wrap gap-1"><button type="button" className="text-button" onClick={() => void mutate(`/api/admin/users/${user.id}`, 'PATCH', { isActive: !user.isActive })}>{user.isActive ? 'Disable' : 'Enable'}</button><button type="button" className="text-button" onClick={() => setResetUserId((current) => current === user.id ? null : user.id)}>Reset password</button><button type="button" className="text-button" onClick={() => void mutate(`/api/admin/users/${user.id}`, 'PATCH', { role: user.role === 'admin' ? 'user' : 'admin' })}>{user.role === 'admin' ? 'Make user' : 'Make admin'}</button>{isSelf ? <button type="button" aria-disabled="true" aria-describedby={selfDeleteTipId} title={selfDeleteMessage} className="text-button has-tip cursor-not-allowed text-rose-200/45 hover:text-rose-200/45 hover:no-underline" onClick={(event) => event.preventDefault()}>Delete<span id={selfDeleteTipId} role="tooltip" className="tip tip-right tip-wrap">{selfDeleteMessage}</span></button> : <button type="button" className="text-button text-rose-200" onClick={() => setPendingDeleteUser(user)}>Delete</button>}</div></div>{resetUserId === user.id && <form className="mt-3 flex flex-wrap gap-2" onSubmit={(event) => { event.preventDefault(); void mutate(`/api/admin/users/${user.id}/password`, 'POST', { password: resetPassword }).then(() => { setResetUserId(null); setResetPassword(''); }); }}><label className="sr-only" htmlFor={`reset-password-${user.id}`}>New password for {user.username}</label><input id={`reset-password-${user.id}`} className="form-input min-w-0 flex-1" type="password" autoComplete="new-password" minLength={8} maxLength={256} value={resetPassword} onChange={(event) => setResetPassword(event.target.value)} placeholder="New password" required /><button type="submit" className="secondary-button">Reset</button></form>}</li>;
+      })}</ul></div>
     </section>
+    <ConfirmModal
+      open={pendingDeleteUser !== null}
+      title="Delete user?"
+      description={pendingDeleteUser ? `Delete ${pendingDeleteUser.username} and their saved data? This cannot be undone.` : ''}
+      confirmLabel="Delete user"
+      tone="danger"
+      busy={deleteBusy}
+      onCancel={() => { if (!deleteBusy) setPendingDeleteUser(null); }}
+      onConfirm={() => {
+        if (!pendingDeleteUser || deleteBusy) return;
+        const targetId = pendingDeleteUser.id;
+        setDeleteBusy(true);
+        void mutate(`/api/admin/users/${targetId}`, 'DELETE').finally(() => {
+          setDeleteBusy(false);
+          setPendingDeleteUser(null);
+        });
+      }}
+    />
   </div>;
 }
 
@@ -1335,6 +1793,7 @@ function LoginScreen({
   password,
   error,
   busy,
+  rateLimited,
   onUsernameChange,
   onPasswordChange,
   onSubmit,
@@ -1343,6 +1802,7 @@ function LoginScreen({
   password: string;
   error: string;
   busy: boolean;
+  rateLimited: boolean;
   onUsernameChange: (value: string) => void;
   onPasswordChange: (value: string) => void;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
@@ -1364,7 +1824,7 @@ function LoginScreen({
           <label className="mb-4 block text-sm text-slate-300">Username<input autoComplete="username" autoFocus value={username} onChange={(event) => onUsernameChange(event.target.value)} className="form-input mt-1.5" placeholder="Proxy username" required /></label>
           <label className="block text-sm text-slate-300">Password<input autoComplete="current-password" type="password" value={password} onChange={(event) => onPasswordChange(event.target.value)} className="form-input mt-1.5" placeholder="Proxy password" required /></label>
           {error && <div role="alert" className="mt-4 rounded-lg border border-rose-400/30 bg-rose-500/10 px-3 py-2.5 text-sm leading-5 text-rose-100">{error}</div>}
-          <button type="submit" disabled={busy} className="send-button mt-5 flex h-11 w-full items-center justify-center gap-2 rounded-lg text-sm font-semibold text-white">
+          <button type="submit" disabled={busy || rateLimited} title={rateLimited ? 'Too many sign-in attempts for this username. Change username or try again later.' : undefined} className="send-button mt-5 flex h-11 w-full items-center justify-center gap-2 rounded-lg text-sm font-semibold text-white disabled:!cursor-not-allowed">
             {busy ? <span className="spinner" aria-hidden="true" /> : <ShieldCheck size={18} aria-hidden="true" />}{busy ? 'Signing in…' : 'Sign in'}
           </button>
         </form>

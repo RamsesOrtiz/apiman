@@ -9,7 +9,11 @@
     "dev:client": "npm --prefix client run dev",
     "build": "npm --prefix server run build && npm --prefix client run build",
     "typecheck": "npm --prefix server run typecheck && npm --prefix client run typecheck",
-    "test:api": "npm --prefix server run build && playwright test",
+    "test:api": "npm --prefix server run build && node test/run-playwright.mjs api",
+    "pretest:ui": "node test/ui/clean-db.mjs",
+    "test:ui": "node test/run-playwright.mjs ui",
+    "posttest:ui": "node test/ui/clean-db.mjs",
+    "test:all": "npm run test:api && npm run test:ui",
     "security:precommit": "node scripts/check-staged-sensitive-files.mjs",
     "gemini": "gemini"
   },
