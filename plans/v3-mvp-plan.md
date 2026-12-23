@@ -1,102 +1,50 @@
 # apiman v3 MVP plan
 
-**Created:** 2026-12-22  
-**Updated:** 2026-12-23 (refined with owner decisions and owner-proposed features)  
-**Status:** Completed (2026-12-23 — all 12/12 items across Waves 1–3 implemented; `32` API and `32` UI tests passing)  
-**Progress index:** [PROGRESS.md](PROGRESS.md)  
-**Authoring skill:** `head-of-product` (plans only, no code changes)
+**Created:** 2026-12-22
+**Completed:** 2026-12-23
+**Status:** Completed (all 12/12 items across Waves 1–3 plus code-review and RBAC hardening implemented; detailed wave plan files removed)
+**Progress index:** [PROGRESS.md](PROGRESS.md)
 
 ## Purpose
 
-Track the approved v3 MVP scope for `apiman` after v2 MVP completion (SQLite schema v3, 9/9 v2 features shipped, `26` API and `23` UI tests passing). Combines the Head of Product repository evaluation, owner scope decisions, and the three owner-proposed features.
+Track the completed v3 MVP scope for `apiman` on branch `feat/v3-mvp`. The three detailed wave plan files (`v3-wave-1-plan.md`, `v3-wave-2-plan.md`, `v3-wave-3-plan.md`) were removed on 2026-12-23 after implementation and verification, mirroring the v2 cleanup.
 
-## Repository Evaluation Snapshot (2026-12-22)
+## Owner Scope Decisions
 
-### Strengths
-- Strong proxy-first security posture (`server/src/proxy.ts`, `server/src/security.ts`): DNS-pinned `undici` Agent, SSRF/metadata blocking, CRLF rejection, bounded bodies (2 MiB req / 5 MiB res), 30 s timeout, and cross-origin `Authorization` stripping on redirects.
-- Complete durable SQLite persistence (schema v3), checksummed migrations, automatic backups, `scrypt` passwords, persistent sessions, SQLite login throttling, history export with optional redaction, and read-only admin audit-log viewer.
-- Well-organized backend test suite (10 focused spec files + shared `support.ts`) and isolated Chromium UI suite.
+- **Encryption:** Targeted field-level AES-256-GCM (`server/src/crypto.ts`, `APIMAN_DATA_KEY`) for `auth_encrypted` and `is_secret` environment variables. Losing `APIMAN_DATA_KEY` makes encrypted fields unrecoverable while leaving non-encrypted data intact (graceful decrypt error state in UI).
+- **Out of v3:** Multiple workspaces per user, shared/team workspaces, full-database encryption at rest, and cloud sync.
 
-### Key Gaps Found
-1. **Unused backend Auth support:** `ProxyAuthConfig` (`bearer`, `basic`, `api-key`) exists in `server/src/types.ts` and is applied by `applyAuthHeader()` in `server/src/proxy.ts`, but the UI has no Auth tab and `saved_requests`/`request_history` do not store structured auth config.
-2. **Confirmed body-editor lag root cause:** `client/src/App.tsx` calls `setRequestBody('')` instead of `replaceRequestBody('')` in `startNewRequest()` (line `664`), `signOut()` (line `746`), and **Clear body** (line `1163`).
-3. **Oversized frontend entry file:** `client/src/App.tsx` is **1,833 lines** (4× larger than `server/src/data-api.ts` at 455 lines).
-4. **Cross-origin redirect header hardening:** `server/src/proxy.ts` strips `Authorization` on cross-origin redirects, but does **not** strip `Proxy-Authorization`, `Cookie`, or `X-API-Key`.
-5. **Password-change throttling:** `POST /api/account/password` (`server/src/data-api.ts`) checks `currentPassword` without a per-user failure throttle.
-6. **Missing daily-driver workbench features:** no Environments/Variables (`{{baseUrl}}`), no Saved requests search/filter, no cURL import/export, no in-flight request **Cancel** button, no Response body **Download** button, and no built-in JWT decoder.
-7. **Test diagnostics & UI regression gaps:** UI failures do not capture screenshots into an ignored folder, `test-results/` mixes root folders instead of strict `api/` and `ui/` subfolders, and Saved CRUD/reordering, `UsersDialog` self-delete guard, `ChangePasswordDialog`, smart Save/Update, and mobile `360×640` workbench layout lack automated UI specs.
+## Completed v3 Features (12/12)
 
----
+### Wave 1 — Diagnostics, Reliability & Security Hardening
+- [x] **Test diagnostics:** UI failure screenshots (`screenshots/` ignored and blocked in `scripts/check-staged-sensitive-files.mjs`) and separated `test-results/{api,ui}` outputs.
+- [x] **CodeMirror body-editor lag fix:** Replaced `setRequestBody('')` with `replaceRequestBody('')` on clear/new/sign-out.
+- [x] **Redirect & password-change hardening:** Stripped `Proxy-Authorization`, `Cookie`, `X-API-Key`, custom API-key headers, and body-describing headers on redirects (`SEC-06`); added per-user throttling on `POST /api/account/password` (`AUTH-PW-THROTTLE-01`).
+- [x] **Response Download button:** Pretty-printed `.json` download with `.txt`/content-type fallback beside Copy/Compare.
+- [x] **Saved search & in-flight Cancel:** Filter box in `SavedPanel`; `AbortController` **Cancel** button wired to server-side upstream abort propagation (`ProxyAbortedError`).
 
-## Owner Scope Decisions (2026-12-23)
+### Wave 2 — Maintainability & Client Tools
+- [x] **Modular `App.tsx` refactor:** Split into focused components (`AppHeader`, `RequestToolbar`, `RequestEditorPane`, `ResponsePane`, `Sidebar`, `UsersDialog`, `LoginScreen`, `ui`) and hooks (`useEnvironments`, `useHistory`, `useSavedRequests`, `useRequestRunner`, `useMediaQuery`).
+- [x] **Expanded Playwright UI regression specs:** Added specs for Saved CRUD/reordering, `UsersDialog` self-management guard, `ChangePasswordDialog`, smart Save/Update states, mobile `360×640` workbench, and `{{var}}` highlighting.
+- [x] **Web Token (JWT Decoder) view:** Client-side Base64URL decoder (`utils/jwt.ts`, `WebTokenView.tsx`) with `"Decoded only — signature NOT verified"` badge and `exp`/`iat`/`nbf` timing status.
 
-1. **Waves 1–3:** **All items approved** for v3 MVP.
-2. **Auth persistence:** **Store structured and encrypted** (`auth_encrypted` column in `saved_requests` and `request_history`, migration `004`).
-   - *Design note:* Use **targeted field-level AES-256-GCM encryption** (Node built-in `node:crypto`, random 12-byte IV + 16-byte auth tag per record, versioned envelope e.g. `v1:<iv>:<tag>:<ciphertext>`) keyed from a dedicated `APIMAN_DATA_KEY` env var (validated at startup). Reuse this exact same helper for `is_secret` environment variables!
-   - *Backup/rotation note:* Document clearly that losing `APIMAN_DATA_KEY` makes encrypted auth/secret fields unrecoverable while leaving non-encrypted URLs/history intact; provide a graceful decrypt error state in the API/UI rather than crashing.
-3. **Environments:** **Support `is_secret` flag** (masked in UI with reveal toggle, encrypted in SQLite via the shared AES-256-GCM helper, excluded/redacted from plain exports by default).
-4. **Out of v3:** Multiple workspaces per user, shared/team workspaces, **full-database** encryption at rest, and cloud sync remain **out of scope**.
+### Wave 3 — Encrypted Auth, cURL & Environments (SQLite schema v5)
+- [x] **AES-256-GCM helper:** `server/src/crypto.ts` (`v1:<iv>:<tag>:<ciphertext>`, hex/base64/base64url/HKDF key support) + `CRYPTO-01`/`CRYPTO-02` specs.
+- [x] **Structured encrypted Auth tab (`004_encrypted_auth.sql`):** `auth_encrypted` on `saved_requests` and `request_history`; `Bearer`, `Basic`, `API Key` support (`AuthEditor.tsx`, `auth-config.ts`, `AUTH-CFG-01`).
+- [x] **cURL import & export:** Pure-string tokenizer `parseCurl`/`toCurl` (`utils/curl.ts`, `ImportCurlModal.tsx`) supporting `{{var}}` URLs, POSIX double-quote escapes, `Basic` auth extraction, and redacted export.
+- [x] **Environments & Variables (`005_environments.sql`):** Per-user `environments` & `environment_variables` tables with encrypted `is_secret` values (preserved across key renames by `id`), server-side `{{var}}` substitution (including templated `api-key` header names), `EnvironmentsDialog.tsx`, and URL/Body `{{var}}` highlighting.
 
----
+## Post-Wave Hardening & Review Fixes (2026-12-23)
 
-## Evaluation of Owner-Proposed Features (2026-12-23)
+- [x] **Admin Users self-management guard:** Blocked `PATCH /api/admin/users/:id` and `POST /api/admin/users/:id/password` for `actorId === targetId` (`409`); disabled self-management controls on the signed-in admin's row in `UsersDialog`.
+- [x] **Backend modularization & security fixes:** Split `server/src/data-api.ts` into `server/src/routes/{admin,saved,history,environments,shared}.ts`; centralized sessions (`session.ts`); added `PUT` to CSRF `Origin` check; env-configurable `APIMAN_ALLOWED_ORIGINS` and documented `APIMAN_TRUST_PROXY`; incremental byte-limit guard in `GET /api/history/export`; `auth` & custom API-key header redaction in TXT exports; safe UTF-8 history truncation and `rowid DESC` tie-breaker; `bodyLimit` on `PATCH /api/admin/users/:id`; deduplicated `rate-limit.ts` and `historyLimit`.
+- [x] **UI consistency & build optimization:** Migrated all remaining dialogs (`AuditLogDialog`, `ChangePasswordDialog`, `ExportHistoryModal`, `UsersDialog`) onto `ModalFrame`; added `environment.*` actions to `AuditLogDialog`; disabled empty/no-op action buttons (`Send`, `cURL`, `Import`, `Clear both`, `Compare`); hoisted CodeMirror `extensions` constants in `CompareView`; added Vite `manualChunks` (`react`, `codemirror`) and `.editorconfig`.
 
-| Feature | Product Evaluation | Effort | Risk | Schema | Refinements / Security Notes |
-|---|---|---|---|---|---|
-| **UI failure screenshots & `test-results/{api,ui}` subfolders** | **Strong approve (Wave 1):** Speeds up debugging flaky or broken UI specs immediately and keeps test outputs cleanly organized. | S | Low | None | Add `screenshots/` to `.gitignore` (and consider `scripts/check-staged-sensitive-files.mjs`) since screenshots can contain usernames or response bodies. In `playwright.config.ts`, set `screenshot: 'only-on-failure'` on the `ui` project and separate `test-results/api/{artifacts,html-report}` and `test-results/ui/{artifacts,html-report}` (keeping `test-results/combined-html-report` for `test:all`). Note: Playwright writes failure artifacts to `outputDir` unless copied/moved; configure a clean hook or reporter helper if screenshots must land strictly in root `screenshots/`. |
-| **Response body Download button** | **Strong approve (Wave 1):** Tiny, high-utility daily improvement right beside **Copy** and **Compare** in the Response panel. | S | Low | None | Default to pretty-printed `.json` when valid JSON or `content-type` includes `json`; fall back gracefully to `.txt` (or `.xml`/`.html` based on `content-type`) when non-JSON so invalid text isn't saved with a misleading `.json` extension. Reuse the `Blob` + `URL.createObjectURL` + immediate `revokeObjectURL` pattern from `ExportHistoryModal.tsx`. |
-| **Web Token (JWT Decoder) page** | **Strong approve (Wave 2):** Very handy companion to **Compare** for inspecting API bearer tokens without leaving `apiman` or pasting tokens into third-party websites! | S | Low | None | Add `Web Token` button after `Compare` (`Workbench` / `Compare` / `Web Token`). Purely client-side (never sent to backend, never stored in `localStorage`/`sessionStorage`/history). Use Base64URL + `TextDecoder` decoding into two read-only CodeMirror JSON panes (**Decoded Header** and **Decoded Payload**). **Security requirement:** display a clear badge `"Decoded only — signature NOT verified"`. Also decode `exp`, `iat`, `nbf` claims to human-readable timestamps with an **Expired / Valid / Not yet valid** badge. Ensure header nav stays usable at `360px` (compact labels or horizontal scroll). |
+## Final Verification Snapshot
 
----
-
-## Approved v3 Execution Plan
-
-### Wave 1 — Quick Wins, Diagnostics, Security & Reliability (Zero DB schema changes)
-
-**Detailed plan:** [v3-wave-1-plan.md](v3-wave-1-plan.md)
-
-| Order | Item | Key Files | Acceptance Summary |
-|---|---|---|---|
-| 1 | **Test diagnostics: failure screenshots & `test-results/{api,ui}`** | `playwright.config.ts`, `.gitignore`, `scripts/check-staged-sensitive-files.mjs` | `screenshots/` ignored; API & UI reports/artifacts cleanly separated under `test-results/api/` and `test-results/ui/`; UI failure screenshots saved automatically. |
-| 2 | **Fix CodeMirror body-editor lag** | `client/src/App.tsx` | Replace `setRequestBody('')` with `replaceRequestBody('')` at lines `664`, `746`, and `1163`. |
-| 3 | **Cross-origin redirect stripping & password-change throttle** | `server/src/proxy.ts`, `server/src/data-api.ts`, `test/backend/` | Strip `Proxy-Authorization`, `Cookie`, and `X-API-Key` on cross-origin redirects; add per-user throttle for wrong `currentPassword` attempts on `POST /api/account/password`; add API tests. |
-| 4 | **Response body Download button** | `client/src/App.tsx` (or extracted `ResponsePane`), `test/ui/` | Download button beside **Copy**/**Compare**; saves `.json` for JSON responses (pretty-printed) and `.txt` fallback otherwise; UI spec verifies download. |
-| 5 | **Saved search/filter & Cancel in-flight request** | `client/src/App.tsx`, `test/ui/` | Filter box in `SavedPanel` (matching `HistoryPanel`); `AbortController` **Cancel** button during slow requests with clean error state. |
-
-### Wave 2 — Maintainability & Client Tools (Zero DB schema changes)
-
-**Detailed plan:** [v3-wave-2-plan.md](v3-wave-2-plan.md)
-
-| Order | Item | Key Files | Acceptance Summary |
-|---|---|---|---|
-| 6 | **Refactor `client/src/App.tsx`** | `client/src/components/*`, `client/src/hooks/*` | Split the 1,833-line file into focused components (`RequestBar`, `RequestPane`, `ResponsePane`, `Sidebar`/`HistoryPanel`/`SavedPanel`, `UsersDialog`, `LoginScreen`) with zero behavior change. |
-| 7 | **Expand Playwright UI regression specs** | `test/ui/` | Add specs for Saved CRUD/reordering, `UsersDialog` self-delete guard, `ChangePasswordDialog`, smart Save/Update states, and `360×640` mobile workbench. |
-| 8 | **Web Token (JWT Decoder) page** | `client/src/components/WebTokenView.tsx`, `client/src/utils/jwt.ts`, header nav, `test/ui/` | `Workbench` / `Compare` / `Web Token` switcher; client-side Base64URL decode into **Decoded Header** & **Decoded Payload**; `"signature NOT verified"` badge; `exp`/`iat`/`nbf` formatting; Clear/Paste/Copy controls; mobile-safe header. |
-
-### Wave 3 — Encrypted Auth, cURL & Environments (Schema migrations `004`–`005`)
-
-**Detailed plan:** [v3-wave-3-plan.md](v3-wave-3-plan.md)
-
-| Order | Item | Key Files | Acceptance Summary |
-|---|---|---|---|
-| 9 | **Shared field-level encryption helper (`AES-256-GCM`)** | `server/src/crypto.ts`, `.env.example`, `README.md`, `test/backend/` | Versioned `v1:<iv>:<tag>:<ciphertext>` helper using `APIMAN_DATA_KEY` (Node `node:crypto`, zero new deps); unit/API tests for round-trip, tamper rejection, and missing/wrong key handling. |
-| 10 | **Request Auth tab UI & encrypted persistence (`004`)** | `db/config/migrations/004_encrypted_auth.sql`, `server/src/data-api.ts`, `server/src/index.ts`, `RequestPane`, `test/backend/`, `test/ui/` | Add `auth_encrypted TEXT` to `saved_requests` and `request_history`; Auth tab supporting `None`, `Bearer`, `Basic`, `API Key`; wired to existing `ProxyAuthConfig` on `/api/execute`; never return raw encrypted blobs or leak secrets in audit logs; redact/exclude in exports by default. |
-| 11 | **cURL Import & Copy as cURL** | `client/src/utils/curl.ts`, `RequestBar`/modal, `test/ui/` | Safely parse pasted `curl` (no shell execution — pure string tokenizer!) into method/URL/headers/body/auth; copy current request as `curl` with optional secret redaction. |
-| 12 | **Environments & Variables (`005`)** | `db/config/migrations/005_environments.sql`, `server/src/data-api.ts`, `client/src/components/EnvironmentsDialog.tsx`, `test/backend/`, `test/ui/` | Per-user `environments` & `environment_variables` tables (`is_secret` flag encrypted with shared `crypto.ts` helper); active environment selector in header/request bar; `{{var}}` substitution in URL, headers, body, and auth (with safe handling of unresolved vars); masked secret inputs with reveal toggle. |
-
----
-
-## Explicitly Out of v3
-
-- Multiple workspaces per user
-- Shared / team workspaces
-- Full-database encryption at rest (only targeted field-level encryption for Auth & `is_secret` env vars is in scope)
-- Cloud sync
-
-## Verification Expectations
-
-- Create a focused `plans/v3-<topic>.md` file for each item (or tight batch) as execution begins.
-- Backend changes require `npm run test:api` (with new specs under `test/backend/`).
-- UI changes get focused Playwright specs under `test/ui/` (and benefit from Wave 1 failure screenshots!).
-- Items **#3, #8, #9, #10, #11, and #12** must satisfy `security-gate` review (no shell exec for cURL, no XSS sinks, no plaintext secret persistence for Auth/`is_secret`, no cross-user data leakage, parameterized SQL only, no secrets in audit logs).
-- Run `npm run typecheck` and `npm run build` before merging PRs to `main`.
+- `npm run security:precommit`: **passed**.
+- `npm audit --audit-level=high` (root, `server/`, `client/`): **0 vulnerabilities**.
+- Static XSS / type-escape scan (`client/src/`, `server/src/`): **0 hits**.
+- `npm run test:api`: **32 passed** (commit `f3b363c`).
+- `npm run test:ui`: **33 passed** (commit `f3b363c`).
+- Pre-merge owner check: run monorepo `npm run typecheck` and `npm run build` before merging `feat/v3-mvp` → `main`.
