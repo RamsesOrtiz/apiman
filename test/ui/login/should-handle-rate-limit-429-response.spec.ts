@@ -10,5 +10,9 @@ test('should-handle-rate-limit-429-response', async ({ page }) => {
   await page.getByRole('textbox', { name: 'Password' }).fill('well-formed-password');
   await page.getByRole('button', { name: 'Sign in' }).click();
   await expect(page.getByRole('alert')).toContainText('Too many sign-in attempts. Try again in 15 minutes.');
+  await expect(page.getByRole('button', { name: 'Sign in' })).toBeDisabled();
+  await page.getByRole('textbox', { name: 'Username' }).fill(' UIADMIN ');
+  await expect(page.getByRole('button', { name: 'Sign in' })).toBeDisabled();
+  await page.getByRole('textbox', { name: 'Username' }).fill('otheruser');
   await expect(page.getByRole('button', { name: 'Sign in' })).toBeEnabled();
 });

@@ -25,6 +25,12 @@ import { db } from './db.js';
 import { closeDatabase } from './db.js';
 import { applyMigrations } from './migrations.js';
 import { createDataApi } from './data-api.js';
+import {
+  checkLoginThrottle,
+  clearLoginFailures,
+  pruneLoginAttempts,
+  recordLoginFailure,
+} from './rate-limit.js';
 
 loadLocalEnv();
 await applyMigrations();
@@ -34,7 +40,6 @@ const app = new Hono();
 
 const ALLOWED_ORIGINS = ['http://localhost:5173', 'http://127.0.0.1:5173'];
 const SESSION_COOKIE = 'apiman_session';
-const loginFailures = new Map<string, number[]>();
 
 function isLocalUiRequest(origin: string | undefined, clientHeader: string | undefined): boolean {
   return typeof origin === 'string' && ALLOWED_ORIGINS.includes(origin) && clientHeader === 'local-ui';
@@ -61,6 +66,7 @@ function hashSessionId(id: string): string {
 function removeExpiredSessions(): void {
   db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(Date.now());
   db.prepare('DELETE FROM audit_events WHERE created_at < ?').run(new Date(Date.now() - 90 * 24 * 60 * 60_000).toISOString());
+  pruneLoginAttempts();
 }
 
 removeExpiredSessions();
@@ -77,18 +83,8 @@ function findSession(rawId: string | undefined) {
     } | undefined;
 }
 
-function loginKey(username: string, ip: string | undefined): string {
-  return `${username.toLowerCase()}|${ip?.split(',')[0]?.trim() || 'local'}`;
-}
-
-function loginFailureTimes(key: string, now = Date.now()): number[] {
-  return (loginFailures.get(key) ?? []).filter((time) => now - time < 15 * 60_000);
-}
-
-function recordLoginFailure(key: string, username: string): void {
-  const recent = loginFailureTimes(key);
-  recent.push(Date.now());
-  loginFailures.set(key, recent);
+function recordFailedAuthAttempt(username: string, forwardedFor: string | undefined): void {
+  recordLoginFailure(username, forwardedFor);
   writeAudit('auth.login_failed', null, getUserByUsername(username)?.id ?? null);
 }
 
@@ -136,10 +132,15 @@ app.post(
     }
 
     try {
-      const key = loginKey(body.username.trim(), c.req.header('x-forwarded-for'));
-      if (loginFailureTimes(key).length >= 5) return c.json({ error: 'Too many sign-in attempts. Try again in 15 minutes.' }, 429);
-      const tokenResponse = await issueBearerToken(body.username.trim(), body.password);
-      loginFailures.delete(key);
+      const username = body.username.trim();
+      const forwardedFor = c.req.header('x-forwarded-for');
+      const throttle = checkLoginThrottle(username, forwardedFor);
+      if (!throttle.allowed) {
+        c.header('Retry-After', String(throttle.retryAfterSeconds));
+        return c.json({ error: 'Too many sign-in attempts. Try again in 15 minutes.' }, 429);
+      }
+      const tokenResponse = await issueBearerToken(username, body.password);
+      clearLoginFailures(username, forwardedFor);
       c.header('Cache-Control', 'no-store');
       return c.json(tokenResponse, 200);
     } catch (err) {
@@ -147,7 +148,7 @@ app.post(
         return c.json({ error: err.message }, 503);
       }
       if (err instanceof AuthUnauthorizedError) {
-        recordLoginFailure(loginKey(body.username.trim(), c.req.header('x-forwarded-for')), body.username.trim());
+        recordFailedAuthAttempt(body.username.trim(), c.req.header('x-forwarded-for'));
         return c.json({ error: err.message }, 401);
       }
       return c.json({ error: 'Unexpected authentication error.' }, 500);
@@ -293,16 +294,21 @@ app.post(
     }
 
     try {
-      const key = loginKey(body.username.trim(), c.req.header('x-forwarded-for'));
-      if (loginFailureTimes(key).length >= 5) return c.json({ error: 'Too many sign-in attempts. Try again in 15 minutes.' }, 429);
-      const tokenResponse = await issueBearerToken(body.username.trim(), body.password);
+      const username = body.username.trim();
+      const forwardedFor = c.req.header('x-forwarded-for');
+      const throttle = checkLoginThrottle(username, forwardedFor);
+      if (!throttle.allowed) {
+        c.header('Retry-After', String(throttle.retryAfterSeconds));
+        return c.json({ error: 'Too many sign-in attempts. Try again in 15 minutes.' }, 429);
+      }
+      const tokenResponse = await issueBearerToken(username, body.password);
       const tokenClaims = verifyBearerHeader(`Bearer ${tokenResponse.token}`);
       removeExpiredSessions();
       const sessionId = crypto.randomBytes(32).toString('base64url');
       const createdAtMs = Date.now();
       db.prepare('INSERT INTO sessions(id, user_id, expires_at, created_at, last_seen_at) VALUES (?, ?, ?, ?, ?)')
         .run(hashSessionId(sessionId), tokenClaims.user.id, createdAtMs + tokenResponse.expiresIn * 1000, new Date(createdAtMs).toISOString(), createdAtMs);
-      loginFailures.delete(key);
+      clearLoginFailures(username, forwardedFor);
       c.header('Set-Cookie', sessionCookie(sessionId, c.req.url));
       c.header('Cache-Control', 'no-store');
       return c.json({ authenticated: true, displayName: tokenClaims.user.displayName, user: { id: tokenClaims.user.id, username: tokenClaims.user.username, displayName: tokenClaims.user.displayName, role: tokenClaims.user.role } }, 200);
@@ -311,7 +317,7 @@ app.post(
         return c.json({ error: err.message }, 503);
       }
       if (err instanceof AuthUnauthorizedError) {
-        recordLoginFailure(loginKey(body.username.trim(), c.req.header('x-forwarded-for')), body.username.trim());
+        recordFailedAuthAttempt(body.username.trim(), c.req.header('x-forwarded-for'));
         return c.json({ error: err.message }, 401);
       }
       return c.json({ error: 'Unexpected authentication error.' }, 500);

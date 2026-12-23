@@ -162,7 +162,8 @@ button:disabled { cursor: not-allowed; }
   font-size: 13px;
   transition: background-color .12s ease, border-color .12s ease;
 }
-.secondary-button:hover { background: rgba(255, 255, 255, .06); border-color: rgba(148, 163, 184, .4); }
+.secondary-button:hover:not(:disabled) { background: rgba(255, 255, 255, .06); border-color: rgba(148, 163, 184, .4); }
+.secondary-button:disabled { opacity: .45; }
 
 .ghost-button {
   display: inline-flex;
