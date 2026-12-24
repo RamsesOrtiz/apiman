@@ -84,11 +84,12 @@ export function redactAuthConfig(auth: ProxyAuthConfig): ProxyAuthConfig {
   return { type: 'none' };
 }
 
-export function loadActiveEnvironmentMap(userId: string): Map<string, string> {
+export function loadEnvironmentMap(userId: string, environmentId: string | null): Map<string, string> {
   const vars = new Map<string, string>();
+  if (!environmentId) return vars;
   const envRow = db
-    .prepare('SELECT id FROM environments WHERE owner_user_id = ? AND is_active = 1 LIMIT 1')
-    .get(userId) as { id: string } | undefined;
+    .prepare('SELECT id FROM environments WHERE id = ? AND owner_user_id = ? LIMIT 1')
+    .get(environmentId, userId) as { id: string } | undefined;
   if (!envRow) return vars;
 
   const rows = db
@@ -119,6 +120,31 @@ export function loadActiveEnvironmentMap(userId: string): Map<string, string> {
   return vars;
 }
 
+export function loadActiveEnvironmentMap(userId: string): Map<string, string> {
+  const envRow = db
+    .prepare('SELECT id FROM environments WHERE owner_user_id = ? AND is_active = 1 LIMIT 1')
+    .get(userId) as { id: string } | undefined;
+  return loadEnvironmentMap(userId, envRow?.id ?? null);
+}
+
+/** Extracts unique `{{varName}}` tokens referenced across one or more strings. */
+export function extractTemplateVariables(inputs: readonly string[]): string[] {
+  const found = new Set<string>();
+  for (const input of inputs) {
+    if (!input || !input.includes('{{')) continue;
+    const regex = new RegExp(VARIABLE_PATTERN.source, 'g');
+    let match: RegExpExecArray | null;
+    while ((match = regex.exec(input)) !== null) {
+      if (match[1]) found.add(match[1]);
+    }
+  }
+  return [...found];
+}
+
+export function findMissingVariables(inputs: readonly string[], availableKeys: ReadonlySet<string>): string[] {
+  return extractTemplateVariables(inputs).filter((name) => !availableKeys.has(name));
+}
+
 export function substituteVariables(input: string, vars: Map<string, string>): string {
   if (!input || vars.size === 0 || !input.includes('{{')) return input;
   return input.replace(VARIABLE_PATTERN, (match, name: string) => {
@@ -127,8 +153,7 @@ export function substituteVariables(input: string, vars: Map<string, string>): s
   });
 }
 
-export function substituteRequestPayload(payload: ExecuteRequest, userId: string): ExecuteRequest {
-  const vars = loadActiveEnvironmentMap(userId);
+export function applyEnvironmentToPayload(payload: ExecuteRequest, vars: Map<string, string>): ExecuteRequest {
   if (vars.size === 0) return payload;
 
   const resolvedHeaders: Record<string, string> = {};
@@ -164,4 +189,8 @@ export function substituteRequestPayload(payload: ExecuteRequest, userId: string
     body: typeof payload.body === 'string' ? substituteVariables(payload.body, vars) : payload.body,
     auth: resolvedAuth,
   };
+}
+
+export function substituteRequestPayload(payload: ExecuteRequest, userId: string): ExecuteRequest {
+  return applyEnvironmentToPayload(payload, loadActiveEnvironmentMap(userId));
 }

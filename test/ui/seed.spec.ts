@@ -1,7 +1,6 @@
-import { test, expect } from '@playwright/test';
+import { test } from './fixtures';
 
 // The seed intentionally leaves the isolated app at the unauthenticated entry point.
-test('seed: unauthenticated login screen', async ({ page }) => {
-  await page.goto('/');
-  await expect(page.getByRole('heading', { name: 'Sign in to continue' })).toBeVisible();
+test('seed: unauthenticated login screen', async ({ loginPage }) => {
+  await loginPage.goto();
 });

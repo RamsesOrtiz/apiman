@@ -1,37 +1,36 @@
-import { expect, test } from '@playwright/test';
-import { openLogin, signIn } from '../support';
+import { expect, test } from '../fixtures';
 
-test('should-support-find-replace-wrap-and-raw-toggle-across-editors', async ({ page }) => {
-  await openLogin(page);
-  await signIn(page);
+test('should-support-find-replace-wrap-and-raw-toggle-across-editors', async ({
+  page,
+  config,
+  loginPage,
+  workbenchPage,
+  comparePage,
+  workerAdmin,
+}) => {
+  await loginPage.goto();
+  await loginPage.signInAs(workerAdmin.username, workerAdmin.password);
 
   // Disabled Params row has properly separated kv-disabled class.
   await page.getByRole('button', { name: 'Add parameter' }).click();
-  const enableParam = page.getByRole('checkbox', { name: /Enable parameter 1/i });
-  await enableParam.uncheck();
+  await page.getByRole('checkbox', { name: /Enable parameter 1/i }).uncheck();
   await expect(page.locator('li.kv-row.kv-disabled')).toHaveCount(1);
 
   // Request Body: Find, Replace, and Wrap buttons.
-  await page.getByRole('tab', { name: 'Body' }).click();
-  const bodyEditor = page.getByRole('tabpanel', { name: 'Body' }).locator('.cm-content');
-  await bodyEditor.click();
-  await page.keyboard.insertText('{"greeting":"hello"}');
+  await workbenchPage.setBody('{"greeting":"hello"}');
+  await workbenchPage.bodyFindButton.click();
+  await expect(workbenchPage.bodySearchPanel).toBeVisible();
+  await workbenchPage.bodySearchPanel.locator('input[name="search"]').fill('hello');
+  await workbenchPage.bodySearchPanel.locator('input[name="replace"]').fill('world');
+  await workbenchPage.bodySearchPanel.getByRole('button', { name: 'replace all' }).click();
+  await expect(workbenchPage.bodyEditor).toContainText('world');
+  await workbenchPage.bodySearchPanel.locator('button[name="close"]').click();
+  await expect(workbenchPage.bodySearchPanel).toBeHidden();
 
-  await page.getByRole('button', { name: 'Find in request body' }).click();
-  const searchPanel = page.locator('.cm-panel.cm-search');
-  await expect(searchPanel).toBeVisible();
-  await searchPanel.locator('input[name="search"]').fill('hello');
-  await searchPanel.locator('input[name="replace"]').fill('world');
-  await searchPanel.getByRole('button', { name: 'replace all' }).click();
-  await expect(bodyEditor).toContainText('world');
-  await searchPanel.locator('button[name="close"]').click();
-  await expect(searchPanel).toBeHidden();
+  await workbenchPage.bodyWrapButton.click();
+  await expect(workbenchPage.bodyWrapButton).toHaveAttribute('aria-pressed', 'true');
 
-  const wrapBtn = page.getByRole('button', { name: 'Wrap' }).first();
-  await wrapBtn.click();
-  await expect(wrapBtn).toHaveAttribute('aria-pressed', 'true');
-
-  // Mock /api/execute and verify read-only Find (no Replace) + Raw/Pretty in ResponsePane.
+  // Mock /api/execute and verify read-only Find (Replace hidden) + Raw/Pretty in ResponsePane.
   await page.route('**/api/execute', async (route) => {
     await route.fulfill({
       status: 200,
@@ -46,22 +45,18 @@ test('should-support-find-replace-wrap-and-raw-toggle-across-editors', async ({ 
       }),
     });
   });
-  await page.getByRole('textbox', { name: 'Request URL' }).fill('https://example.com/v4-check');
-  await page.getByRole('button', { name: /Send/i }).click();
+  await workbenchPage.sendUrl(config.mockUrl('/v4-check'));
 
-  const responseFind = page.getByRole('button', { name: 'Find in response body' });
-  await expect(responseFind).toBeVisible();
-  await responseFind.click();
-  const responseSearch = page.getByRole('region', { name: 'Response' }).locator('.cm-panel.cm-search');
-  await expect(responseSearch).toBeVisible();
-  await expect(responseSearch.locator('input[name="replace"]')).toBeHidden();
-  await responseSearch.locator('button[name="close"]').click();
+  await expect(workbenchPage.responseFindButton).toBeVisible();
+  await workbenchPage.responseFindButton.click();
+  await expect(workbenchPage.responseSearchPanel).toBeVisible();
+  await expect(workbenchPage.responseSearchPanel.locator('input[name="replace"]')).toBeHidden();
+  await workbenchPage.responseSearchPanel.locator('button[name="close"]').click();
 
-  await page.getByRole('button', { name: 'Show raw response' }).click();
-  await expect(page.getByRole('button', { name: 'Show pretty response' })).toBeVisible();
+  await workbenchPage.responseRawButton.click();
+  await expect(workbenchPage.responsePrettyButton).toBeVisible();
 
-  // Compare view exposes Find & Replace on each editor.
-  await page.getByRole('button', { name: 'Compare', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Find in Reference (Left)' })).toBeDisabled();
-  await expect(page.getByRole('button', { name: 'Replace in Reference (Left)' })).toBeDisabled();
+  await comparePage.openView('Compare');
+  await expect(comparePage.leftFindButton).toBeDisabled();
+  await expect(comparePage.leftReplaceButton).toBeDisabled();
 });

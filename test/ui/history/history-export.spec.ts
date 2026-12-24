@@ -1,24 +1,26 @@
 import { readFileSync } from 'node:fs';
-import { expect, test } from '@playwright/test';
-import { openLogin, signIn } from '../support';
+import { expect, test } from '../fixtures';
 
-test('should-export-history-as-json-and-txt', async ({ page }) => {
-  await openLogin(page);
-  await signIn(page);
+test('should-export-history-as-json-and-txt', async ({
+  page,
+  config,
+  loginPage,
+  workbenchPage,
+  workerAdmin,
+}) => {
+  await loginPage.goto();
+  await loginPage.signInAs(workerAdmin.username, workerAdmin.password);
 
-  const exportButton = page.getByRole('button', { name: 'Export history' });
-  await expect(exportButton).toBeDisabled();
+  await expect(workbenchPage.exportHistoryButton).toBeDisabled();
 
-  // Execute a local health request with Private network enabled to create a real history entry.
-  await page.getByRole('textbox', { name: 'Request URL' }).fill('http://127.0.0.1:3098/api/health');
-  await page.getByRole('switch', { name: /Private/i }).click();
-  await page.getByRole('button', { name: /Send/i }).click();
+  const healthUrl = config.healthUrl();
+  await workbenchPage.sendUrl(healthUrl, { allowPrivate: true });
   await expect(page.getByText('200 OK')).toBeVisible();
 
-  await expect(exportButton).toBeEnabled();
-  await exportButton.click();
+  await expect(workbenchPage.exportHistoryButton).toBeEnabled();
+  await workbenchPage.exportHistoryButton.click();
 
-  const dialog = page.getByRole('dialog', { name: 'Export history' });
+  const dialog = workbenchPage.dialog('Export history');
   await expect(dialog).toBeVisible();
   await expect(dialog.getByRole('note')).toContainText('may contain bearer tokens');
   await expect(dialog.getByRole('checkbox', { name: /Redact sensitive headers/i })).toBeChecked();
@@ -40,12 +42,12 @@ test('should-export-history-as-json-and-txt', async ({ page }) => {
   expect(jsonContent.version).toBe(1);
   expect(jsonContent.count).toBeGreaterThanOrEqual(1);
   expect(jsonContent.redacted).toBe(true);
-  expect(jsonContent.entries.some((entry) => entry.url.includes('/api/health'))).toBe(true);
+  expect(jsonContent.entries.some((entry) => entry.url.includes(config.healthPath))).toBe(true);
 
   await expect(dialog).toBeHidden();
 
   // Export TXT
-  await exportButton.click();
+  await workbenchPage.exportHistoryButton.click();
   await expect(dialog).toBeVisible();
   await dialog.getByRole('radio', { name: 'TXT' }).check();
   const [txtDownload] = await Promise.all([
@@ -57,18 +59,18 @@ test('should-export-history-as-json-and-txt', async ({ page }) => {
   expect(txtPath).toBeTruthy();
   const txtContent = readFileSync(txtPath!, 'utf8');
   expect(txtContent).toContain('APIman Request History Export');
-  expect(txtContent).toContain('http://127.0.0.1:3098/api/health');
+  expect(txtContent).toContain(healthUrl);
 
   // Escape closes modal cleanly
-  await exportButton.click();
+  await workbenchPage.exportHistoryButton.click();
   await expect(dialog).toBeVisible();
-  await page.keyboard.press('Escape');
+  await workbenchPage.pressEscape();
   await expect(dialog).toBeHidden();
 
   // Clean up history via confirmation modal
-  await page.getByRole('button', { name: 'Clear history' }).click();
-  const confirmDialog = page.getByRole('alertdialog', { name: 'Clear all history?' });
+  await workbenchPage.clearHistoryButton.click();
+  const confirmDialog = workbenchPage.alertDialog('Clear all history?');
   await expect(confirmDialog).toBeVisible();
   await confirmDialog.getByRole('button', { name: 'Clear history' }).click();
-  await expect(exportButton).toBeDisabled();
+  await expect(workbenchPage.exportHistoryButton).toBeDisabled();
 });

@@ -2,7 +2,7 @@
 
 APIman is a local API request workbench with a React/Vite frontend and an authenticated Hono/Node.js proxy. User-configured target requests go through the local backend; the browser does not call those targets directly.
 
-> **Status:** v4 MVP complete (SQLite schema v6, all 9/9 v4 features implemented; `npm run test:api`: 34 passed, `npm run test:ui -- --workers=3`: 36 passed). See [v4-mvp-plan.md](plans/v4-mvp-plan.md) and [PROGRESS.md](plans/PROGRESS.md).
+> **Status:** v5 MVP complete (SQLite schema v7, **Runner** batch tool, full UI POM suite with `.env` config; `npm run test:api`: 35 passed, `npm run test:ui -- --workers=3`: 39 passed). See [v5-mvp-plan.md](plans/v5-mvp-plan.md), [test/README.md](test/README.md), and [PROGRESS.md](plans/PROGRESS.md).
 
 ## Features
 
@@ -15,6 +15,8 @@ APIman is a local API request workbench with a React/Vite frontend and an authen
 - Save requests in collections in each account's Personal workspace, with search filtering, **drag-and-drop and up/down arrow reordering** (`sort_order`), **duplication**, **redacted JSON export/import**, smart Save/Update dirty-state disabling, unsaved-changes confirmation guard, and accessible in-app confirmation/prompt modals.
 - Compare payloads in the dedicated **JSON/TXT Compare view** (two side-by-side CodeMirror editors, optional JSON key sorting, visible diff highlighting, Paste/Copy/Clear/Find & Replace/Compare controls, and a Response **Compare** shortcut).
 - Decode JWTs locally in the **Web Token** view (`Decoded only — signature NOT verified`, `exp`/`iat`/`nbf` timing status, and read-only **Find** in decoded payload).
+- Batch-execute saved collections in the **Runner** view (collection/request checkboxes, in-memory queue with **up/down sort arrows** & **Duplicate**, missing `{{var}}` blocking, `APIMAN_RUNNER_MAX_REQUESTS` limit default `10`, sequential execution with **Stop on first error** default, collapsed one-line summaries expandable to details, **Reset**, no history recording, and redacted JSON export).
+- Resize the desktop **History / Saved** sidebar in-session (`220px–520px`, default `280px`, drag handle + `ArrowLeft`/`ArrowRight`/`Home`/`End` keyboard support, no persistence).
 - Change your own password from the account menu (verifies current password, bumps `auth_version`, and revokes all other sessions and bearer tokens).
 - Admin tools: manage users (add, **Filter** by name/username/role, disable, update roles, reset passwords with confirmation banner, delete — with self-modification/last-admin guardrails), configure extensible **Feature Access** (`Workbench`, `Compare`, `Web Token` — enforced server-side with immediate session revocation on downgrade), and inspect the read-only, paginated **Audit log** with action filtering.
 - Hardened authentication with `scrypt` passwords, persistent hashed DB sessions, and **persistent SQLite login throttling** (`login_attempts`, `Retry-After` headers, optional `APIMAN_TRUST_PROXY`, and UI sign-in lock on `429` until the username changes).
@@ -60,6 +62,7 @@ The default database is `db/apiman.db`; `APIMAN_DB_PATH` can select another path
 - `004_encrypted_auth.sql` — `auth_encrypted` column on `saved_requests` and `request_history`.
 - `005_environments.sql` — per-user `environments` and `environment_variables` tables with encrypted `is_secret` values.
 - `006_user_feature_access.sql` — extensible `user_feature_access` table for admin-managed per-user feature gating (backfills `workbench`, `compare`, and `webtoken` for existing users).
+- `007_backfill_runner_feature.sql` — backfills the `'runner'` feature key for all existing users.
 
 Before an upgrade migration, APIman creates a backup in `db/backups/` and keeps the latest five.
 
@@ -100,7 +103,7 @@ The database and its backups may contain API keys, authorization headers, reques
 | `npm run test:all` | Run both API and UI Playwright suites |
 | `npm run security:precommit` | Run the staged-file safety check |
 
-Backend API specs live under `test/backend/` (`auth`, `auth-config`, `crypto`, `environments`, `feature-access`, `proxy`, `history`, `history-export`, `rbac`, `audit-log-viewer`, `saved-reorder`, `login-throttling`, `security`, `session-restart`, and `v4-portability`) with shared helpers in `test/backend/support.ts`. UI specs live under `test/ui/` (`account`, `admin`, `compare`, `history`, `login`, `saved`, `webtoken`, and `workbench`). Run UI tests in parallel with `npm run test:ui -- --workers=3` (each worker uses an isolated admin account `uiadmin-w<N>`). Both suites use isolated temporary SQLite databases and clean them up automatically after each run.
+Backend API specs live under `test/backend/` (`auth`, `auth-config`, `crypto`, `environments`, `feature-access`, `proxy`, `history`, `history-export`, `rbac`, `audit-log-viewer`, `runner`, `saved-reorder`, `login-throttling`, `security`, `session-restart`, and `v4-portability`) with shared helpers in `test/backend/support.ts`. Run in parallel with `npm run test:api -- --workers=3` (dedicated-port specs use ephemeral port `0`). UI specs live under `test/ui/` (`account`, `admin`, `compare`, `history`, `login`, `runner`, `saved`, `webtoken`, and `workbench`) using Page Objects (`test/ui/pages/`), Playwright fixtures (`test/ui/fixtures.ts`), and optional `.env`-driven `PLAYWRIGHT_UI_*` config (`test/ui/config.ts`). Run UI tests in parallel with `npm run test:ui -- --workers=3` (each worker uses an isolated admin account `uiadmin-w<N>`). See [test/README.md](test/README.md) for the suite index. Both suites use isolated temporary SQLite databases and clean them up automatically after each run.
 
 To target another loopback server with the API suite, set `PLAYWRIGHT_BASE_URL` in the environment launching Playwright. DB-mutating specs are skipped unless `PLAYWRIGHT_ALLOW_DB_MUTATION=1` is also set.
 
@@ -109,9 +112,13 @@ To enable the staged-file safety hook in this checkout, run `git config core.hoo
 ## Project plans and progress
 
 - [Progress and resume index](plans/PROGRESS.md)
+- [v5 MVP plan](plans/v5-mvp-plan.md)
 - [v4 MVP plan](plans/v4-mvp-plan.md)
 - [v3 MVP plan](plans/v3-mvp-plan.md)
 - [v2 MVP plan](plans/v2-mvp-plan.md)
+- [v5 UI POM plan](test/plans/v5-ui-pom-plan.md)
+- [Test suite review](test/plans/test-suite-review.md)
+- [Test suite index](test/README.md)
 - [UI login test plan](test/plans/ui-login.plan.md)
 
 Contributors and coding agents should read [AGENTS.md](AGENTS.md) and `plans/PROGRESS.md` before project work.

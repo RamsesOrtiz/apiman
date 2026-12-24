@@ -1,42 +1,50 @@
-import { expect, test } from '@playwright/test';
-import { openLogin, signIn } from '../support';
+import { expect, test } from '../fixtures';
 
-test('should-crud-and-reorder-saved-requests-and-collections', async ({ page }) => {
-  await openLogin(page);
-  await signIn(page);
+test('should-crud-and-reorder-saved-requests-and-collections', async ({
+  page,
+  config,
+  loginPage,
+  workbenchPage,
+  workerAdmin,
+}) => {
+  await loginPage.goto();
+  await loginPage.signInAs(workerAdmin.username, workerAdmin.password);
 
-  // Switch to Saved tab and create a collection.
-  await page.getByRole('tab', { name: 'Saved' }).click();
-  await page.getByRole('button', { name: 'Add collection' }).click();
-  const promptDialog = page.getByRole('dialog', { name: 'New collection' });
+  await workbenchPage.savedTab.click();
+  await workbenchPage.addCollectionButton.click();
+  const promptDialog = workbenchPage.dialog('New collection');
   await promptDialog.getByRole('textbox', { name: 'Collection name' }).fill('Wave2 Alpha');
   await promptDialog.getByRole('button', { name: 'Create' }).click();
   await expect(page.getByRole('heading', { name: 'Wave2 Alpha' })).toBeVisible();
 
-  // Save two requests so we can verify arrow reordering and reload persistence.
-  const urlInput = page.getByRole('textbox', { name: 'Request URL' });
-  await urlInput.fill('https://example.com/order-one');
-  await page.getByRole('button', { name: 'Save', exact: true }).click();
-  await expect(page.getByText('GET example.com/order-one', { exact: true })).toBeVisible();
+  const orderOneUrl = config.mockUrl('/order-one');
+  const orderTwoUrl = config.mockUrl('/order-two');
+  const orderOneHost = new URL(orderOneUrl).host;
+  const orderTwoHost = new URL(orderTwoUrl).host;
 
-  await page.getByRole('button', { name: /New/i }).click();
-  await urlInput.fill('https://example.com/order-two');
-  await page.getByRole('button', { name: 'Save', exact: true }).click();
-  await expect(page.getByText('GET example.com/order-two', { exact: true })).toBeVisible();
+  await workbenchPage.urlInput.fill(orderOneUrl);
+  await workbenchPage.saveButton.click();
+  await expect(page.getByText(`GET ${orderOneHost}/order-one`, { exact: true })).toBeVisible();
 
-  // Move request two up and confirm persistence after reload.
-  await page.getByRole('button', { name: 'Move request GET example.com/order-two up' }).click();
-  await page.waitForTimeout(200);
+  await workbenchPage.newRequestButton.click();
+  await workbenchPage.urlInput.fill(orderTwoUrl);
+  await workbenchPage.saveButton.click();
+  await expect(page.getByText(`GET ${orderTwoHost}/order-two`, { exact: true })).toBeVisible();
+
+  // Wait for the reorder network response instead of an arbitrary sleep.
+  await Promise.all([
+    page.waitForResponse((res) => res.url().includes('/requests/reorder') && res.ok()),
+    page.getByRole('button', { name: `Move request GET ${orderTwoHost}/order-two up` }).click(),
+  ]);
   await page.reload();
-  await page.getByRole('tab', { name: 'Saved' }).click();
-  await expect(page.getByText('GET example.com/order-two', { exact: true })).toBeVisible();
+  await workbenchPage.savedTab.click();
+  await expect(page.getByText(`GET ${orderTwoHost}/order-two`, { exact: true })).toBeVisible();
 
-  // Clean up both saved requests and collection via ConfirmModal.
-  for (const name of ['GET example.com/order-two', 'GET example.com/order-one']) {
+  for (const name of [`GET ${orderTwoHost}/order-two`, `GET ${orderOneHost}/order-one`]) {
     await page.getByRole('button', { name: `Delete saved request ${name}` }).click();
-    await page.getByRole('alertdialog', { name: 'Delete saved request?' }).getByRole('button', { name: 'Delete request' }).click();
+    await workbenchPage.alertDialog('Delete saved request?').getByRole('button', { name: 'Delete request' }).click();
   }
   await page.getByRole('button', { name: 'Delete collection Wave2 Alpha' }).click();
-  await page.getByRole('alertdialog', { name: 'Delete collection?' }).getByRole('button', { name: 'Delete collection' }).click();
+  await workbenchPage.alertDialog('Delete collection?').getByRole('button', { name: 'Delete collection' }).click();
   await expect(page.getByRole('heading', { name: 'Wave2 Alpha' })).toBeHidden();
 });

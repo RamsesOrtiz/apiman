@@ -64,3 +64,9 @@ export function historyLimit(): number {
   const value = Math.floor(Number.isFinite(parsed) ? parsed : 100);
   return Math.min(1000, Math.max(10, value));
 }
+
+export function runnerMaxRequests(): number {
+  const parsed = Number(process.env.APIMAN_RUNNER_MAX_REQUESTS);
+  const value = Math.floor(Number.isFinite(parsed) ? parsed : 10);
+  return Math.min(100, Math.max(1, value));
+}

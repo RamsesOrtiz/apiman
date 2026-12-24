@@ -1,13 +1,10 @@
-import { test, expect } from '@playwright/test';
-test('should-support-keyboard-navigation-and-focus-order', async ({ page }) => {
-  // spec: test/plans/ui-login.plan.md; seed: test/ui/seed.spec.ts
-  await page.goto('/');
-  const username = page.getByRole('textbox', { name: 'Username' });
-  const password = page.getByRole('textbox', { name: 'Password' });
-  const submit = page.getByRole('button', { name: 'Sign in' });
-  await expect(username).toBeFocused();
+import { expect, test } from '../fixtures';
+
+test('should-support-keyboard-navigation-and-focus-order', async ({ page, loginPage }) => {
+  await loginPage.goto();
+  await expect(loginPage.usernameInput).toBeFocused();
   await page.keyboard.press('Tab');
-  await expect(password).toBeFocused();
+  await expect(loginPage.passwordInput).toBeFocused();
   await page.keyboard.press('Tab');
-  await expect(submit).toBeFocused();
+  await expect(loginPage.signInButton).toBeFocused();
 });

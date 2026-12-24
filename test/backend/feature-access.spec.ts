@@ -21,7 +21,7 @@ test.describe('Feature Access API (Wave 4)', () => {
     });
     expect(createRes.status()).toBe(201);
     const createdUser = (await createRes.json()) as { id: string; features: string[] };
-    expect(createdUser.features).toEqual(['workbench', 'compare', 'webtoken']);
+    expect(createdUser.features).toEqual(['workbench', 'compare', 'webtoken', 'runner']);
 
     try {
       const oldUserToken = await getTokenFor(request, username, password);
@@ -32,7 +32,7 @@ test.describe('Feature Access API (Wave 4)', () => {
       const catalogRes = await request.get('/api/admin/features', { headers: adminHeaders });
       expect(catalogRes.status()).toBe(200);
       const catalog = (await catalogRes.json()) as Array<{ key: string }>;
-      expect(catalog.map((f) => f.key)).toEqual(['workbench', 'compare', 'webtoken']);
+      expect(catalog.map((f) => f.key)).toEqual(['workbench', 'compare', 'webtoken', 'runner']);
 
       // Non-admin cannot update feature access.
       expect(
@@ -57,11 +57,11 @@ test.describe('Feature Access API (Wave 4)', () => {
       // Revoke workbench -> stale bearer token immediately invalidated (401).
       const updateRes = await request.put(`/api/admin/users/${createdUser.id}/features`, {
         headers: adminHeaders,
-        data: { features: ['compare', 'webtoken'] },
+        data: { features: ['compare', 'webtoken', 'runner'] },
       });
       expect(updateRes.status()).toBe(200);
       const updated = (await updateRes.json()) as { features: string[]; revoked: string[] };
-      expect(updated.features).toEqual(['compare', 'webtoken']);
+      expect(updated.features).toEqual(['compare', 'webtoken', 'runner']);
       expect(updated.revoked).toEqual(['workbench']);
 
       expect((await request.get('/api/workspaces', { headers: oldUserHeaders })).status()).toBe(401);

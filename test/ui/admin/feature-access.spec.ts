@@ -1,50 +1,31 @@
-import { expect, test } from '@playwright/test';
-import { openLogin, signIn } from '../support';
+import { expect, test } from '../fixtures';
 
-test('should-manage-feature-access-and-gate-tabs-for-restricted-users', async ({ page }) => {
-  await openLogin(page);
-  await signIn(page);
+test('should-manage-feature-access-and-gate-tabs-for-restricted-users', async ({
+  page,
+  api,
+  loginPage,
+  featureAccessDialog,
+  workerAdmin,
+}) => {
+  await loginPage.goto();
+  await loginPage.signInAs(workerAdmin.username, workerAdmin.password);
 
-  const stamp = Date.now();
-  const restrictedUser = `fauser${stamp}`;
-  const restrictedPass = 'restricted-pass-123';
-
-  // Admin creates a regular user via API inside browser context.
-  const createStatus = await page.evaluate(
-    async ({ username, password }) => {
-      const res = await fetch('/api/admin/users', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-Apiman-Client': 'local-ui' },
-        body: JSON.stringify({ username, displayName: username, password, role: 'user' }),
-      });
-      const body = (await res.json()) as { id?: string };
-      return { status: res.status, id: body.id ?? '' };
-    },
-    { username: restrictedUser, password: restrictedPass },
-  );
-  expect(createStatus.status).toBe(201);
+  const restrictedUser = `fauser${Date.now()}`;
+  const created = await api.createUser({ username: restrictedUser, displayName: restrictedUser });
+  await loginPage.goto();
+  await loginPage.signInAs(workerAdmin.username, workerAdmin.password);
 
   try {
-    // Open Feature Access dialog and revoke Workbench for the new user.
-    await page.getByRole('button', { name: /Account menu for/i }).click();
-    await page.getByRole('menuitem', { name: 'Feature Access' }).click();
+    await loginPage.openMenuItem('Feature Access');
+    await expect(featureAccessDialog.root).toBeVisible();
 
-    const dialog = page.getByRole('dialog', { name: 'Feature Access' });
-    await expect(dialog).toBeVisible();
+    await featureAccessDialog.openFilter(restrictedUser);
+    await featureAccessDialog.featureCheckbox(restrictedUser, 'Workbench').uncheck();
+    await featureAccessDialog.userSection(restrictedUser).getByRole('button', { name: 'Save' }).click();
+    await expect(featureAccessDialog.root.getByText(/Active sessions were revoked/i)).toBeVisible();
+    await featureAccessDialog.doneButton.click();
 
-    // Filter button narrows the list to the new user.
-    await dialog.getByRole('button', { name: 'Filter' }).click();
-    await dialog.getByRole('searchbox', { name: 'Filter users in feature access' }).fill(restrictedUser);
-
-    const userSection = dialog.getByRole('region', { name: `Feature access for ${restrictedUser}` });
-    await userSection.getByRole('checkbox', { name: `Workbench access for ${restrictedUser}` }).uncheck();
-    await userSection.getByRole('button', { name: 'Save' }).click();
-    await expect(dialog.getByText(/Active sessions were revoked/i)).toBeVisible();
-    await dialog.getByRole('button', { name: 'Done' }).click();
-
-    // Sign out admin and sign in as restricted user.
-    await page.getByRole('button', { name: /Account menu for/i }).click();
-    await page.getByRole('menuitem', { name: 'Log out' }).click();
+    await loginPage.logOut();
 
     const unauthorizedWorkbenchCalls: string[] = [];
     page.on('response', (res) => {
@@ -53,20 +34,16 @@ test('should-manage-feature-access-and-gate-tabs-for-restricted-users', async ({
       }
     });
 
-    await signIn(page, restrictedUser, restrictedPass);
+    await loginPage.signInAs(restrictedUser, created.password);
 
-    // Restricted user lands on Compare, does NOT see Workbench tab or sidebar rail toggle.
-    const nav = page.getByRole('navigation', { name: 'Workspace view' });
-    await expect(nav.getByRole('button', { name: 'Workbench' })).toHaveCount(0);
-    await expect(nav.getByRole('button', { name: 'Compare' })).toHaveAttribute('aria-pressed', 'true');
-    await expect(nav.getByRole('button', { name: 'Web Token' })).toBeVisible();
-    await expect(page.getByRole('button', { name: /Hide request sidebar|Show request sidebar/i })).toHaveCount(0);
+    await expect(loginPage.tabButton('Workbench')).toHaveCount(0);
+    await expect(loginPage.tabButton('Compare')).toHaveAttribute('aria-pressed', 'true');
+    await expect(loginPage.tabButton('Web Token')).toBeVisible();
+    await expect(loginPage.sidebarToggleButton).toHaveCount(0);
     expect(unauthorizedWorkbenchCalls).toHaveLength(0);
 
-    // Sign back in as admin and revoke ALL features for the user to verify zero-feature empty state.
-    await page.getByRole('button', { name: /Account menu for/i }).click();
-    await page.getByRole('menuitem', { name: 'Log out' }).click();
-    await signIn(page);
+    await loginPage.logOut();
+    await loginPage.signInAs(workerAdmin.username, workerAdmin.password);
 
     await page.evaluate(async (userId) => {
       await fetch(`/api/admin/users/${encodeURIComponent(userId)}/features`, {
@@ -74,23 +51,16 @@ test('should-manage-feature-access-and-gate-tabs-for-restricted-users', async ({
         headers: { 'Content-Type': 'application/json', 'X-Apiman-Client': 'local-ui' },
         body: JSON.stringify({ features: [] }),
       });
-    }, createStatus.id);
+    }, created.id);
 
-    await page.getByRole('button', { name: /Account menu for/i }).click();
-    await page.getByRole('menuitem', { name: 'Log out' }).click();
-    await signIn(page, restrictedUser, restrictedPass);
+    await loginPage.logOut();
+    await loginPage.signInAs(restrictedUser, created.password);
 
     await expect(page.getByRole('heading', { name: 'No features enabled' })).toBeVisible();
-    await page.getByRole('button', { name: /Account menu for/i }).click();
-    await page.getByRole('menuitem', { name: 'Log out' }).click();
-    await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible();
+    await loginPage.logOut();
+    await expect(loginPage.signInButton).toBeVisible();
   } finally {
-    await signIn(page).catch(() => undefined);
-    await page.evaluate(async (userId) => {
-      await fetch(`/api/admin/users/${encodeURIComponent(userId)}`, {
-        method: 'DELETE',
-        headers: { 'X-Apiman-Client': 'local-ui' },
-      });
-    }, createStatus.id);
+    await loginPage.signInAs(workerAdmin.username, workerAdmin.password).catch(() => undefined);
+    await api.deleteUser(created.id);
   }
 });

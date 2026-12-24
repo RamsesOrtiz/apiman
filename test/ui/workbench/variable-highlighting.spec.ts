@@ -1,20 +1,18 @@
-import { expect, test } from '@playwright/test';
-import { openLogin, signIn } from '../support';
+import { expect, test } from '../fixtures';
 
-test('should-highlight-template-variables-in-url-and-body', async ({ page }) => {
-  await openLogin(page);
-  await signIn(page);
+test('should-highlight-template-variables-in-url-and-body', async ({
+  page,
+  loginPage,
+  workbenchPage,
+  workerAdmin,
+}) => {
+  await loginPage.goto();
+  await loginPage.signInAs(workerAdmin.username, workerAdmin.password);
 
-  // URL field highlights {{baseUrl}} and {{version}}
-  const urlInput = page.getByRole('textbox', { name: 'Request URL' });
-  await urlInput.fill('{{baseUrl}}/v{{version}}/users');
+  await workbenchPage.urlInput.fill('{{baseUrl}}/v{{version}}/users');
   await expect(page.locator('.env-var-token', { hasText: '{{baseUrl}}' })).toBeVisible();
   await expect(page.locator('.env-var-token', { hasText: '{{version}}' })).toBeVisible();
 
-  // Body editor highlights {{userId}}
-  await page.getByRole('tab', { name: 'Body' }).click();
-  const bodyEditor = page.getByRole('tabpanel', { name: 'Body' }).locator('.cm-content');
-  await bodyEditor.click();
-  await page.keyboard.insertText('{"id":"{{userId}}"}');
+  await workbenchPage.setBody('{"id":"{{userId}}"}');
   await expect(page.locator('.cm-env-var', { hasText: '{{userId}}' })).toBeVisible();
 });

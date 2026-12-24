@@ -75,13 +75,18 @@ function cleanupDbFiles(): void {
   }
 }
 
+async function getFreePort(): Promise<number> {
+  const probe = net.createServer();
+  await new Promise<void>((resolve, reject) => probe.once('error', reject).listen(0, '127.0.0.1', resolve));
+  const address = probe.address();
+  await new Promise<void>((resolve) => probe.close(() => resolve()));
+  if (!address || typeof address === 'string') throw new Error('Could not allocate ephemeral port.');
+  return address.port;
+}
+
 test('AUTH-THROTTLE: persistent SQLite throttling survives restarts, ignores spoofed X-Forwarded-For, and clears on success', async () => {
   test.skip(process.env.PLAYWRIGHT_EXTERNAL_SERVER === '1', 'This test starts a dedicated local database server.');
-  const port = 3094;
-  if (!(await ensurePortFree(port))) {
-    test.skip(true, `Port ${port} is already in use; refusing to touch a pre-existing server.`);
-    return;
-  }
+  const port = await getFreePort();
 
   mkdirSync(dbDirectory, { recursive: true });
   cleanupDbFiles();
