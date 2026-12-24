@@ -27,7 +27,7 @@ export function ExportHistoryModal({
         headers: { 'X-Apiman-Client': 'local-ui' },
       });
       if (!result.ok) {
-        let message = 'Could not export request history.';
+        let message = `Could not export request history (HTTP ${result.status}).`;
         try {
           const payload = (await result.json()) as { error?: string };
           if (payload.error) message = payload.error;

@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { verifyBearerHeader, writeAudit } from './auth.js';
 import { db } from './db.js';
+import { requireFeature } from './features.js';
 import { hashPassword, verifyPassword } from './passwords.js';
 import {
   checkPasswordChangeThrottle,
@@ -110,6 +111,21 @@ export function createDataApi(): Hono<{ Variables: { userId: string } }> {
   });
 
   registerAdminRoutes(api);
+  const workbenchGuard = requireFeature('workbench');
+  for (const path of [
+    '/workspaces',
+    '/workspaces/*',
+    '/collections',
+    '/collections/*',
+    '/requests',
+    '/requests/*',
+    '/history',
+    '/history/*',
+    '/environments',
+    '/environments/*',
+  ]) {
+    api.use(path, workbenchGuard);
+  }
   registerSavedRoutes(api);
   registerHistoryRoutes(api);
   registerEnvironmentRoutes(api);

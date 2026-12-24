@@ -5,21 +5,22 @@ The entry point for resuming work. Keep it short: a current snapshot, links to t
 ## Current snapshot
 
 - **Last reviewed:** 2026-12-23
-- **Current phase:** **v3 MVP complete and pushed on `feat/v3-mvp` (`f3b363c`)** — SQLite schema v5, all 12/12 items across Waves 1–3, code-review & RBAC hardening, modular backend routes & frontend hooks. Verified: `npm run test:api` (`32 passed`), `npm run test:ui` (`33 passed`), `security:precommit` passed, 0 npm high/critical vulnerabilities, 0 XSS/type-escape hits.
-- **Open checks:** Run monorepo `npm run typecheck` and `npm run build`, then merge PR `feat/v3-mvp` → `main`.
+- **Current phase:** **v4 MVP complete on `v4-mvp`** (SQLite schema v6, all 9/9 items across Waves 1–4, admin UX polish, and parallel UI workers implemented). Verified: `npm run test:api` (`34 passed`), `npm run test:ui -- --workers=3` (`36 passed` in `38.6s`), `security:precommit` passed, 0 high/critical client audit vulnerabilities.
+- **Open checks:** Run `npm run typecheck` and `npm run build` locally, then commit/push `v4-mvp` and open PR → `main`. Existing developer DBs auto-back up and migrate to schema v6 (`006_user_feature_access.sql`) on next server start.
 
 ## Plans
 
 | Plan | Use |
 |---|---|
+| [v4 MVP plan](v4-mvp-plan.md) | Completed v4 summary (Waves 1–4, admin UX polish, parallel UI workers, and final verification snapshot). |
 | [v3 MVP plan](v3-mvp-plan.md) | Completed v3 summary (Waves 1–3, security/RBAC hardening, and final verification snapshot). |
 | [v2 MVP plan](v2-mvp-plan.md) | Completed v1/v2 summary and verification snapshot. |
 | [UI login test plan](../test/plans/ui-login.plan.md) | Isolated Playwright UI project and 19 login scenarios. |
 
 ## Resume here
 
-1. Confirm `APIMAN_DATA_KEY` is set in your local `.env` (see `.env.example`), run `npm run typecheck` and `npm run build`, and open/merge the PR from `feat/v3-mvp` → `main`.
-2. Existing developer DBs auto-back up and migrate to schema v5 (`004_encrypted_auth.sql`, `005_environments.sql`) on next server start.
+1. Run `npm run typecheck` and `npm run build` locally, then review, commit, and open the PR from `v4-mvp` → `main`.
+2. Existing developer DBs auto-back up to `db/backups/` and apply `006_user_feature_access.sql` (backfilling all three features for existing users) on next server start.
 
 ## Known issues and notes
 
@@ -37,3 +38,4 @@ The entry point for resuming work. Keep it short: a current snapshot, links to t
 | 2026-12-23 | Completed v3 Waves 1–3 (`12/12` items, migrations `004`–`005`, AES-256-GCM encryption, Auth tab, cURL import/export, Environments + `{{var}}` highlighting, Web Token decoder, Response download, Saved search, Cancel, UI failure screenshots, and 6 new UI specs). |
 | 2026-12-23 | Completed code-review & RBAC hardening (`server/src/routes/`, `session.ts`, `ModalFrame` across all dialogs, upstream abort propagation, incremental export cap, admin self-modification guard, `useHistory`/`useSavedRequests`/`useRequestRunner`, Vite `manualChunks`, `.editorconfig`), pushed `f3b363c`. Verified `test:api`: `32 passed`, `test:ui`: `33 passed`, `security:precommit`: passed, 0 vulnerabilities/XSS/`any`. |
 | 2026-12-23 | Removed completed `v3-wave-{1,2,3}-plan.md` files, consolidated [v3-mvp-plan.md](v3-mvp-plan.md), and cleaned `PROGRESS.md` to current release state. Docs-only change; no code tests run. |
+| 2026-12-23 | Completed v4 MVP on `v4-mvp` (Waves 1–4, migration `006_user_feature_access.sql`, admin password-reset feedback & Filter buttons, per-worker parallel UI admins); removed completed execution plans, consolidated [v4-mvp-plan.md](v4-mvp-plan.md), and updated `README.md`. Verified `test:api`: `34 passed`, `test:ui -- --workers=3`: `36 passed` (`38.6s`), `security:precommit`: passed, client audit: 0 vulnerabilities. |

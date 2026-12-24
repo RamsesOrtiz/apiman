@@ -1,10 +1,24 @@
 import crypto from 'node:crypto';
+import process from 'node:process';
 import type { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
-import { decryptAuthConfig, encryptAuthConfig, validateAuthConfig } from '../auth-config.js';
+import { writeAudit } from '../auth.js';
+import { decryptAuthConfig, encryptAuthConfig, redactAuthConfig, validateAuthConfig } from '../auth-config.js';
 import { db } from '../db.js';
+import { isSensitiveHeader } from '../security.js';
 import { ALLOWED_METHODS } from '../types.js';
 import { apiError, existsOwnedWorkspace, isPlainObject, isValidName, jsonHeaders, parseBody, type KV } from './shared.js';
+
+const MAX_IMPORT_COLLECTIONS = 100;
+const MAX_IMPORT_REQUESTS = 500;
+const MAX_COLLECTION_EXPORT_BYTES = 10 * 1024 * 1024;
+
+function duplicateName(original: string, maxLen: number): string {
+  const suffix = ' (copy)';
+  const trimmed = original.trim();
+  if (trimmed.length + suffix.length <= maxLen) return `${trimmed}${suffix}`;
+  return `${trimmed.slice(0, maxLen - suffix.length).trimEnd()}${suffix}`;
+}
 
 export function registerSavedRoutes(api: Hono<{ Variables: { userId: string } }>): void {
   api.get('/workspaces', (c) => {
@@ -211,5 +225,286 @@ export function registerSavedRoutes(api: Hono<{ Variables: { userId: string } }>
   api.delete('/requests/:id', (c) => {
     const result = db.prepare('DELETE FROM saved_requests WHERE id IN (SELECT r.id FROM saved_requests r JOIN workspaces w ON w.id=r.workspace_id WHERE r.id=? AND w.owner_user_id=?)').run(c.req.param('id'), c.get('userId'));
     return result.changes ? c.json({ ok: true }) : apiError(c, 'Request not found.', 404);
+  });
+
+  api.post('/requests/:id/duplicate', (c) => {
+    const uid = c.get('userId');
+    const current = db
+      .prepare('SELECT r.* FROM saved_requests r JOIN workspaces w ON w.id=r.workspace_id WHERE r.id=? AND w.owner_user_id=?')
+      .get(c.req.param('id'), uid) as
+      | {
+          id: string;
+          workspace_id: string;
+          collection_id: string | null;
+          name: string;
+          method: string;
+          url: string;
+          headers_json: string;
+          body: string;
+          allow_private_network: number;
+          auth_encrypted: string | null;
+        }
+      | undefined;
+    if (!current) return apiError(c, 'Request not found.', 404);
+
+    const maxOrderRow = current.collection_id === null
+      ? (db.prepare('SELECT COALESCE(MAX(sort_order), -1) AS maxOrder FROM saved_requests WHERE workspace_id=? AND collection_id IS NULL').get(current.workspace_id) as { maxOrder: number })
+      : (db.prepare('SELECT COALESCE(MAX(sort_order), -1) AS maxOrder FROM saved_requests WHERE workspace_id=? AND collection_id=?').get(current.workspace_id, current.collection_id) as { maxOrder: number });
+    const id = crypto.randomUUID();
+    const now = new Date().toISOString();
+    const name = duplicateName(current.name, 160);
+    db.prepare(
+      'INSERT INTO saved_requests(id, workspace_id, collection_id, name, method, url, headers_json, body, allow_private_network, auth_encrypted, sort_order, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    ).run(
+      id,
+      current.workspace_id,
+      current.collection_id,
+      name,
+      current.method,
+      current.url,
+      current.headers_json,
+      current.body,
+      current.allow_private_network,
+      current.auth_encrypted,
+      maxOrderRow.maxOrder + 1,
+      now,
+      now,
+    );
+    return c.json({ id, name }, 201);
+  });
+
+  api.get('/workspaces/:id/export', (c) => {
+    const uid = c.get('userId');
+    const wid = c.req.param('id');
+    if (!existsOwnedWorkspace(wid, uid)) return apiError(c, 'Workspace not found.', 404);
+    const collectionId = c.req.query('collectionId')?.trim() || null;
+    if (collectionId && !db.prepare('SELECT 1 FROM collections WHERE id=? AND workspace_id=?').get(collectionId, wid)) {
+      return apiError(c, 'Collection not found.', 404);
+    }
+    const redact = c.req.query('redact') !== 'false';
+    const maxBytesRaw = Number(process.env.APIMAN_COLLECTION_EXPORT_MAX_BYTES);
+    const maxBytes = Number.isFinite(maxBytesRaw) && maxBytesRaw > 0 ? Math.floor(maxBytesRaw) : MAX_COLLECTION_EXPORT_BYTES;
+
+    const collections = (
+      collectionId
+        ? db.prepare('SELECT id, name, sort_order AS sortOrder FROM collections WHERE workspace_id=? AND id=? ORDER BY sort_order, name').all(wid, collectionId)
+        : db.prepare('SELECT id, name, sort_order AS sortOrder FROM collections WHERE workspace_id=? ORDER BY sort_order, name').all(wid)
+    ) as Array<{ id: string; name: string; sortOrder: number }>;
+
+    const requests = (
+      collectionId
+        ? db
+            .prepare(
+              'SELECT id, collection_id AS collectionId, name, method, url, headers_json AS headersJson, body, allow_private_network AS allowPrivateNetwork, auth_encrypted AS authEncrypted, sort_order AS sortOrder FROM saved_requests WHERE workspace_id=? AND collection_id=? ORDER BY sort_order, name',
+            )
+            .all(wid, collectionId)
+        : db
+            .prepare(
+              'SELECT id, collection_id AS collectionId, name, method, url, headers_json AS headersJson, body, allow_private_network AS allowPrivateNetwork, auth_encrypted AS authEncrypted, sort_order AS sortOrder FROM saved_requests WHERE workspace_id=? ORDER BY sort_order, name',
+            )
+            .all(wid)
+    ) as Array<{
+      id: string;
+      collectionId: string | null;
+      name: string;
+      method: string;
+      url: string;
+      headersJson: string;
+      body: string;
+      allowPrivateNetwork: number;
+      authEncrypted: string | null;
+      sortOrder: number;
+    }>;
+
+    const colNameById = new Map(collections.map((col) => [col.id, col.name]));
+    const exportedRequests: Array<Record<string, unknown>> = [];
+    let runningBytes = 256;
+    for (const row of requests) {
+      let headers: KV[] = [];
+      try {
+        const parsed: unknown = JSON.parse(row.headersJson);
+        if (Array.isArray(parsed)) headers = parsed as KV[];
+      } catch {
+        headers = [];
+      }
+      const decoded = decryptAuthConfig(row.authEncrypted);
+      const customApiKeyHeader = decoded.auth.type === 'api-key' ? decoded.auth.headerName.toLowerCase() : null;
+      const safeHeaders = redact
+        ? headers.map((header) =>
+            isSensitiveHeader(header.key) || (customApiKeyHeader && header.key.toLowerCase() === customApiKeyHeader)
+              ? { ...header, value: '[REDACTED]' }
+              : header,
+          )
+        : headers;
+      const entry = {
+        name: row.name,
+        collectionName: row.collectionId ? (colNameById.get(row.collectionId) ?? null) : null,
+        method: row.method,
+        url: row.url,
+        headers: safeHeaders,
+        body: row.body,
+        allowPrivateNetwork: row.allowPrivateNetwork === 1,
+        auth: redact ? redactAuthConfig(decoded.auth) : decoded.auth,
+        sortOrder: row.sortOrder,
+      };
+      runningBytes += Buffer.byteLength(JSON.stringify(entry), 'utf8') + 2;
+      if (runningBytes > maxBytes) {
+        return apiError(c, 'Collection export exceeds the maximum allowed size.', 413);
+      }
+      exportedRequests.push(entry);
+    }
+
+    const payload = {
+      schemaVersion: 1,
+      exportedAt: new Date().toISOString(),
+      redacted: redact,
+      collections: collections.map((col) => ({ name: col.name, sortOrder: col.sortOrder })),
+      requests: exportedRequests,
+    };
+
+    writeAudit('collection.exported', uid, uid, {
+      workspaceId: wid,
+      collectionId,
+      collectionCount: collections.length,
+      requestCount: exportedRequests.length,
+      redacted: redact,
+    });
+
+    c.header('Cache-Control', 'no-store');
+    c.header('Content-Disposition', 'attachment; filename="apiman-collections.json"');
+    return c.json(payload);
+  });
+
+  api.post('/workspaces/:id/import', bodyLimit({ maxSize: 10 * 1024 * 1024 }), async (c) => {
+    const uid = c.get('userId');
+    const wid = c.req.param('id');
+    if (!existsOwnedWorkspace(wid, uid)) return apiError(c, 'Workspace not found.', 404);
+    const body = await parseBody(c);
+    if (!isPlainObject(body) || !Array.isArray(body.requests)) {
+      return apiError(c, 'Invalid import payload: "requests" array is required.');
+    }
+    const rawCollections = body.collections === undefined ? [] : body.collections;
+    if (!Array.isArray(rawCollections) || rawCollections.length > MAX_IMPORT_COLLECTIONS) {
+      return apiError(c, `Collections must be an array of at most ${MAX_IMPORT_COLLECTIONS} items.`);
+    }
+    if (body.requests.length > MAX_IMPORT_REQUESTS) {
+      return apiError(c, `Requests must contain at most ${MAX_IMPORT_REQUESTS} items.`);
+    }
+
+    const validCollections: Array<{ name: string; sortOrder: number }> = [];
+    for (const item of rawCollections) {
+      if (!isPlainObject(item) || !isValidName(item.name, 120)) {
+        return apiError(c, 'Invalid collection entry in import payload.');
+      }
+      const sortOrder = typeof item.sortOrder === 'number' && Number.isInteger(item.sortOrder) ? item.sortOrder : validCollections.length;
+      validCollections.push({ name: item.name.trim(), sortOrder });
+    }
+
+    const validRequests: Array<{
+      name: string;
+      collectionName: string | null;
+      method: string;
+      url: string;
+      headersJson: string;
+      body: string;
+      allowPrivateNetwork: number;
+      authEncrypted: string | null;
+      sortOrder: number;
+    }> = [];
+    for (let index = 0; index < body.requests.length; index += 1) {
+      const item = body.requests[index];
+      if (
+        !isPlainObject(item) ||
+        !isValidName(item.name, 160) ||
+        !ALLOWED_METHODS.includes(item.method as never) ||
+        typeof item.url !== 'string' ||
+        Buffer.byteLength(item.url, 'utf8') > 8192 ||
+        typeof item.body !== 'string' ||
+        Buffer.byteLength(item.body, 'utf8') > 2 * 1024 * 1024 ||
+        (item.allowPrivateNetwork !== undefined && typeof item.allowPrivateNetwork !== 'boolean') ||
+        (item.collectionName !== undefined && item.collectionName !== null && !isValidName(item.collectionName, 120))
+      ) {
+        return apiError(c, `Invalid request entry at index ${index}.`);
+      }
+      const headersJson = jsonHeaders(item.headers ?? []);
+      if (!headersJson) return apiError(c, `Invalid headers for request at index ${index}.`);
+      const authCheck = validateAuthConfig(item.auth);
+      if (!authCheck.ok) return apiError(c, `Invalid auth for request at index ${index}.`);
+      let authEncrypted: string | null;
+      try {
+        authEncrypted = encryptAuthConfig(authCheck.auth);
+      } catch {
+        return apiError(c, 'Encryption is not configured on the server.', 400);
+      }
+      validRequests.push({
+        name: item.name.trim(),
+        collectionName: typeof item.collectionName === 'string' ? item.collectionName.trim() : null,
+        method: item.method as string,
+        url: item.url,
+        headersJson,
+        body: item.body,
+        allowPrivateNetwork: item.allowPrivateNetwork === true ? 1 : 0,
+        authEncrypted,
+        sortOrder: typeof item.sortOrder === 'number' && Number.isInteger(item.sortOrder) ? item.sortOrder : index,
+      });
+    }
+
+    const now = new Date().toISOString();
+    let createdCollections = 0;
+    db.transaction(() => {
+      const existingCols = db.prepare('SELECT id, name FROM collections WHERE workspace_id=?').all(wid) as Array<{ id: string; name: string }>;
+      const colIdByName = new Map<string, string>();
+      for (const col of existingCols) {
+        colIdByName.set(col.name.toLowerCase(), col.id);
+      }
+      const insertCol = db.prepare('INSERT INTO collections(id, workspace_id, name, sort_order, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)');
+      for (const col of validCollections) {
+        const key = col.name.toLowerCase();
+        if (!colIdByName.has(key)) {
+          const cid = crypto.randomUUID();
+          insertCol.run(cid, wid, col.name, col.sortOrder, now, now);
+          colIdByName.set(key, cid);
+          createdCollections += 1;
+        }
+      }
+      const insertReq = db.prepare(
+        'INSERT INTO saved_requests(id, workspace_id, collection_id, name, method, url, headers_json, body, allow_private_network, auth_encrypted, sort_order, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      );
+      for (const req of validRequests) {
+        let collectionId: string | null = null;
+        if (req.collectionName) {
+          const key = req.collectionName.toLowerCase();
+          collectionId = colIdByName.get(key) ?? null;
+          if (!collectionId) {
+            collectionId = crypto.randomUUID();
+            insertCol.run(collectionId, wid, req.collectionName, colIdByName.size, now, now);
+            colIdByName.set(key, collectionId);
+            createdCollections += 1;
+          }
+        }
+        insertReq.run(
+          crypto.randomUUID(),
+          wid,
+          collectionId,
+          req.name,
+          req.method,
+          req.url,
+          req.headersJson,
+          req.body,
+          req.allowPrivateNetwork,
+          req.authEncrypted,
+          req.sortOrder,
+          now,
+          now,
+        );
+      }
+      writeAudit('collection.imported', uid, uid, {
+        workspaceId: wid,
+        collectionCount: createdCollections,
+        requestCount: validRequests.length,
+      });
+    }).immediate();
+
+    return c.json({ ok: true, collectionsCreated: createdCollections, requestsImported: validRequests.length }, 201);
   });
 }

@@ -63,6 +63,65 @@ export function registerEnvironmentRoutes(api: Hono<{ Variables: { userId: strin
     return c.json({ ok: true });
   });
 
+  api.post('/environments/:id/duplicate', (c) => {
+    const uid = c.get('userId');
+    const envId = c.req.param('id');
+    const source = db
+      .prepare('SELECT id, name FROM environments WHERE id=? AND owner_user_id=?')
+      .get(envId, uid) as { id: string; name: string } | undefined;
+    if (!source) return apiError(c, 'Environment not found.', 404);
+
+    const vars = db
+      .prepare(
+        'SELECT key, value_plain AS valuePlain, is_secret AS isSecret, enabled, sort_order AS sortOrder FROM environment_variables WHERE environment_id=? ORDER BY sort_order, key',
+      )
+      .all(envId) as Array<{
+      key: string;
+      valuePlain: string | null;
+      isSecret: number;
+      enabled: number;
+      sortOrder: number;
+    }>;
+
+    const suffix = ' (copy)';
+    const trimmed = source.name.trim();
+    const copyName = trimmed.length + suffix.length <= 80 ? `${trimmed}${suffix}` : `${trimmed.slice(0, 80 - suffix.length).trimEnd()}${suffix}`;
+    const newEnvId = crypto.randomUUID();
+    const now = new Date().toISOString();
+
+    db.transaction(() => {
+      db.prepare('INSERT INTO environments(id, owner_user_id, name, is_active, created_at, updated_at) VALUES (?, ?, ?, 0, ?, ?)').run(
+        newEnvId,
+        uid,
+        copyName,
+        now,
+        now,
+      );
+      const insertVar = db.prepare(
+        'INSERT INTO environment_variables(id, environment_id, key, value_plain, value_encrypted, is_secret, enabled, sort_order) VALUES (?, ?, ?, ?, NULL, ?, ?, ?)',
+      );
+      for (const variable of vars) {
+        insertVar.run(
+          crypto.randomUUID(),
+          newEnvId,
+          variable.key,
+          variable.isSecret === 1 ? null : variable.valuePlain,
+          variable.isSecret,
+          variable.enabled,
+          variable.sortOrder,
+        );
+      }
+      writeAudit('environment.duplicated', uid, uid, {
+        sourceEnvironmentId: envId,
+        environmentId: newEnvId,
+        variableCount: vars.length,
+        secretKeysCleared: vars.filter((v) => v.isSecret === 1).length,
+      });
+    }).immediate();
+
+    return c.json({ id: newEnvId, name: copyName, isActive: 0, variableCount: vars.length, createdAt: now, updatedAt: now }, 201);
+  });
+
   api.get('/environments/:id', (c) => {
     const uid = c.get('userId');
     const envId = c.req.param('id');

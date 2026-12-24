@@ -1,13 +1,17 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { Plus, X } from 'lucide-react';
+import { Plus, Search, X } from 'lucide-react';
 import type { AdminUser } from '../types';
 import { ConfirmModal, ModalFrame } from './Modal';
 import { IconButton } from './ui';
 
 export function UsersDialog({ currentUserId, onClose }: { currentUserId: string | null; onClose: () => void }) {
   const addUserBtnRef = useRef<HTMLButtonElement>(null);
+  const filterInputRef = useRef<HTMLInputElement>(null);
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [error, setError] = useState('');
+  const [status, setStatus] = useState('');
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [filterQuery, setFilterQuery] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
   const [newUsername, setNewUsername] = useState('');
   const [newDisplayName, setNewDisplayName] = useState('');
@@ -26,17 +30,39 @@ export function UsersDialog({ currentUserId, onClose }: { currentUserId: string 
 
   useEffect(() => { void reload(); }, []);
 
-  async function mutate(url: string, method: string, body?: unknown) {
+  async function mutate(url: string, method: string, body?: unknown, successMessage?: string): Promise<boolean> {
+    setStatus('');
     const result = await fetch(url, { method, headers: { 'Content-Type': 'application/json', 'X-Apiman-Client': 'local-ui' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
-    if (!result.ok) { const payload = await result.json() as { error?: string }; setError(payload.error ?? 'User update failed.'); return; }
-    setError(''); await reload();
+    if (!result.ok) { const payload = await result.json().catch(() => ({})) as { error?: string }; setError(payload.error ?? 'User update failed.'); return false; }
+    setError('');
+    if (successMessage) setStatus(successMessage);
+    await reload();
+    return true;
   }
 
   async function addUser(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    await mutate('/api/admin/users', 'POST', { username: newUsername, displayName: newDisplayName, password: newPassword, role: newRole });
+    const created = await mutate('/api/admin/users', 'POST', { username: newUsername, displayName: newDisplayName, password: newPassword, role: newRole }, `Created user @${newUsername.trim()}.`);
+    if (!created) return;
     setNewUsername(''); setNewDisplayName(''); setNewPassword(''); setCreateOpen(false);
   }
+
+  function toggleFilter() {
+    setFilterOpen((open) => {
+      const next = !open;
+      if (next) {
+        window.requestAnimationFrame(() => filterInputRef.current?.focus());
+      } else {
+        setFilterQuery('');
+      }
+      return next;
+    });
+  }
+
+  const normalizedQuery = filterQuery.trim().toLowerCase();
+  const visibleUsers = normalizedQuery
+    ? users.filter((user) => `${user.displayName} ${user.username} ${user.role}`.toLowerCase().includes(normalizedQuery))
+    : users;
 
   return (
     <ModalFrame
@@ -50,11 +76,42 @@ export function UsersDialog({ currentUserId, onClose }: { currentUserId: string 
         <header className="panel-heading flex h-12 shrink-0 items-center justify-between px-4">
           <h2 id="users-title" className="font-semibold">Users</h2>
           <div className="flex items-center gap-1">
+            <button
+              type="button"
+              className={`secondary-button ${filterOpen ? 'bg-white/10' : ''}`}
+              aria-expanded={filterOpen}
+              aria-controls="users-filter-bar"
+              onClick={toggleFilter}
+            >
+              <Search size={15} aria-hidden="true" /> <span className="hidden sm:inline">Filter</span>
+            </button>
             <button ref={addUserBtnRef} type="button" className="secondary-button" onClick={() => setCreateOpen((open) => !open)}><Plus size={15} /> Add user</button>
             <IconButton label="Close users" onClick={onClose}><X size={16} /></IconButton>
           </div>
         </header>
+        {filterOpen && (
+          <div id="users-filter-bar" className="shrink-0 border-b border-white/10 px-3 py-2">
+            <label className="search-box flex items-center gap-2 rounded-md px-2.5">
+              <Search size={15} className="shrink-0 text-slate-400" aria-hidden="true" />
+              <span className="sr-only">Filter users</span>
+              <input
+                ref={filterInputRef}
+                type="search"
+                value={filterQuery}
+                onChange={(event) => setFilterQuery(event.target.value)}
+                placeholder="Filter by name, @username, or role"
+                className="h-9 w-full bg-transparent text-sm text-slate-100 outline-none placeholder:text-slate-500"
+              />
+              {filterQuery && (
+                <button type="button" aria-label="Clear user filter" onClick={() => setFilterQuery('')} className="rounded p-1 text-slate-400 hover:text-slate-100">
+                  <X size={14} aria-hidden="true" />
+                </button>
+              )}
+            </label>
+          </div>
+        )}
         {error && <p role="alert" className="mx-3 mt-3 rounded border border-rose-400/30 bg-rose-500/10 p-2 text-sm text-rose-100">{error}</p>}
+        {status && <p role="status" className="mx-3 mt-3 rounded border border-emerald-400/30 bg-emerald-500/10 p-2 text-sm text-emerald-100">{status}</p>}
         {createOpen && (
           <form onSubmit={(event) => void addUser(event)} className="grid gap-2 border-b border-white/10 p-3 sm:grid-cols-2">
             <label className="text-xs text-slate-300">Username<input className="form-input mt-1" value={newUsername} onChange={(event) => setNewUsername(event.target.value)} autoComplete="off" required /></label>
@@ -66,7 +123,7 @@ export function UsersDialog({ currentUserId, onClose }: { currentUserId: string 
         )}
         <div className="min-h-0 flex-1 overflow-auto p-3">
           <ul className="space-y-2">
-            {users.map((user) => {
+            {visibleUsers.map((user) => {
               const isSelf = currentUserId !== null && user.id === currentUserId;
               const selfDeleteTipId = `self-delete-tip-${user.id}`;
               const selfDeleteMessage = "You can't delete the account you're currently signed in with.";
@@ -105,7 +162,7 @@ export function UsersDialog({ currentUserId, onClose }: { currentUserId: string 
                     </div>
                   </div>
                   {!isSelf && resetUserId === user.id && (
-                    <form className="mt-3 flex flex-wrap gap-2" onSubmit={(event) => { event.preventDefault(); void mutate(`/api/admin/users/${user.id}/password`, 'POST', { password: resetPassword }).then(() => { setResetUserId(null); setResetPassword(''); }); }}>
+                    <form className="mt-3 flex flex-wrap gap-2" onSubmit={(event) => { event.preventDefault(); void mutate(`/api/admin/users/${user.id}/password`, 'POST', { password: resetPassword }, `Password reset for @${user.username}. Active sessions were revoked.`).then((ok) => { if (ok) { setResetUserId(null); setResetPassword(''); } }); }}>
                       <label className="sr-only" htmlFor={`reset-password-${user.id}`}>New password for {user.username}</label>
                       <input id={`reset-password-${user.id}`} className="form-input min-w-0 flex-1" type="password" autoComplete="new-password" minLength={8} maxLength={256} value={resetPassword} onChange={(event) => setResetPassword(event.target.value)} placeholder="New password" required />
                       <button type="submit" className="secondary-button">Reset</button>
@@ -115,6 +172,9 @@ export function UsersDialog({ currentUserId, onClose }: { currentUserId: string 
               );
             })}
           </ul>
+          {visibleUsers.length === 0 && users.length > 0 && (
+            <p className="py-6 text-center text-xs text-slate-400">No users match &ldquo;{filterQuery.trim()}&rdquo;.</p>
+          )}
         </div>
       <ConfirmModal
         open={pendingDeleteUser !== null}

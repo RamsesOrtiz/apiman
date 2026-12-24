@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react';
-import CodeMirror from '@uiw/react-codemirror';
+import { useMemo, useRef, useState } from 'react';
+import CodeMirror, { type ReactCodeMirrorRef } from '@uiw/react-codemirror';
 import { json } from '@codemirror/lang-json';
 import {
   AlertTriangle,
@@ -7,12 +7,18 @@ import {
   ClipboardPaste,
   Copy,
   KeyRound,
+  Search,
   ShieldAlert,
   Trash2,
 } from 'lucide-react';
+import { editorSearchExtension, openEditorSearch } from '../utils/editorSearch';
+import { isMac } from '../utils/http';
 import { decodeJwt } from '../utils/jwt';
 
+const JSON_SEARCH_EXTENSIONS = [json(), editorSearchExtension];
+
 export function WebTokenView() {
+  const payloadEditorRef = useRef<ReactCodeMirrorRef | null>(null);
   const [token, setToken] = useState('');
   const [notice, setNotice] = useState('');
   const [copiedTarget, setCopiedTarget] = useState<'token' | 'header' | 'payload' | null>(null);
@@ -167,23 +173,36 @@ export function WebTokenView() {
         <section aria-label="Decoded Payload" className="panel flex min-h-[220px] flex-col overflow-hidden">
           <div className="panel-heading flex h-10 shrink-0 items-center justify-between gap-2 px-3">
             <h2 className="text-xs font-semibold uppercase tracking-wide text-slate-300">Decoded Payload</h2>
-            <button
-              type="button"
-              className="ghost-button !min-h-[26px] !px-2 !text-xs"
-              disabled={!decoded?.ok}
-              onClick={() => decoded?.ok && void copyText('payload', decoded.payloadJson)}
-            >
-              {copiedTarget === 'payload' ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
-              {copiedTarget === 'payload' ? 'Copied' : 'Copy'}
-            </button>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                className="ghost-button !min-h-[26px] !px-2 !text-xs"
+                disabled={!decoded?.ok || !decoded.payloadJson}
+                aria-label="Find in decoded payload"
+                title={`Find (${isMac ? '⌘F' : 'Ctrl+F'})`}
+                onClick={() => openEditorSearch(payloadEditorRef, false)}
+              >
+                <Search size={13} aria-hidden="true" /> Find
+              </button>
+              <button
+                type="button"
+                className="ghost-button !min-h-[26px] !px-2 !text-xs"
+                disabled={!decoded?.ok}
+                onClick={() => decoded?.ok && void copyText('payload', decoded.payloadJson)}
+              >
+                {copiedTarget === 'payload' ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
+                {copiedTarget === 'payload' ? 'Copied' : 'Copy'}
+              </button>
+            </div>
           </div>
           <div className="min-h-[160px] flex-1">
             <CodeMirror
+              ref={payloadEditorRef}
               value={decoded?.ok ? decoded.payloadJson : ''}
-              extensions={[json()]}
+              extensions={JSON_SEARCH_EXTENSIONS}
               theme="dark"
               height="100%"
-              className="cm-fill"
+              className="cm-fill cm-readonly"
               aria-label="Decoded Payload JSON"
               editable={false}
               placeholder="Payload JSON will appear here"

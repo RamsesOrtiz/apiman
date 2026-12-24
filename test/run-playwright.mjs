@@ -4,6 +4,7 @@ import path from 'node:path';
 
 const root = process.cwd();
 const scope = process.argv[2];
+const extraArgs = process.argv.slice(3);
 if (scope !== 'api' && scope !== 'ui') {
   throw new Error('Pass either "api" or "ui" as the test scope.');
 }
@@ -21,7 +22,7 @@ function cleanUiDatabases() {
 try {
   const result = spawnSync(
     process.execPath,
-    [path.join(root, 'node_modules/playwright/cli.js'), 'test', '--config=playwright.config.ts', `--project=${scope}`],
+    [path.join(root, 'node_modules/playwright/cli.js'), 'test', '--config=playwright.config.ts', `--project=${scope}`, ...extraArgs],
     { cwd: root, env: { ...process.env, APIMAN_TEST_SCOPE: scope }, stdio: 'inherit' },
   );
 

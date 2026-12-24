@@ -1,4 +1,5 @@
-import CodeMirror from '@uiw/react-codemirror';
+import { useMemo, useRef, useState } from 'react';
+import CodeMirror, { type ReactCodeMirrorRef } from '@uiw/react-codemirror';
 import { json } from '@codemirror/lang-json';
 import {
   Braces,
@@ -7,12 +8,20 @@ import {
   Download,
   GitCompareArrows,
   Rows3,
+  Search,
   Send,
+  WrapText,
   X,
 } from 'lucide-react';
 import type { ProxyResponse, ResponseTab, WorkView } from '../types';
-import { formatSize, statusMeta } from '../utils/http';
+import { editorSearchExtension, isJsonPayload, lineWrappingExtension, openEditorSearch } from '../utils/editorSearch';
+import { formatSize, isMac, statusMeta } from '../utils/http';
 import { IconButton, TabList } from './ui';
+
+const JSON_SEARCH_EXT = [json(), editorSearchExtension];
+const JSON_SEARCH_WRAP_EXT = [json(), editorSearchExtension, lineWrappingExtension];
+const TEXT_SEARCH_EXT = [editorSearchExtension];
+const TEXT_SEARCH_WRAP_EXT = [editorSearchExtension, lineWrappingExtension];
 
 function ResponseMeta({ response }: { response: ProxyResponse }) {
   const meta = statusMeta(response.status);
@@ -59,6 +68,20 @@ export function ResponsePane({
   onCopy: () => void;
   onClear: () => void;
 }) {
+  const editorRef = useRef<ReactCodeMirrorRef | null>(null);
+  const [wrapLines, setWrapLines] = useState(false);
+  const [showRaw, setShowRaw] = useState(false);
+
+  const isJson = useMemo(
+    () => (response ? isJsonPayload(response.body, response.headers['content-type']) : false),
+    [response],
+  );
+  const displayedBody = showRaw && response ? response.body : responseBody;
+  const extensions = useMemo(() => {
+    if (isJson) return wrapLines ? JSON_SEARCH_WRAP_EXT : JSON_SEARCH_EXT;
+    return wrapLines ? TEXT_SEARCH_WRAP_EXT : TEXT_SEARCH_EXT;
+  }, [isJson, wrapLines]);
+
   return (
     <section aria-label="Response" aria-busy={busy} className={`panel min-h-0 min-w-0 flex-col overflow-hidden ${workView === 'Response' ? 'flex' : 'hidden'} lg:flex`}>
       <div className="panel-heading flex h-11 shrink-0 items-center justify-between gap-2 pl-1 pr-2">
@@ -80,6 +103,19 @@ export function ResponsePane({
           <div className="flex items-center gap-1">
             {response && responseTab === 'Body' && (
               <>
+                <button type="button" onClick={() => openEditorSearch(editorRef, false)} disabled={!displayedBody.length} className="ghost-button" aria-label="Find in response body" aria-keyshortcuts="Control+F Meta+F" title={`Find (${isMac ? '⌘F' : 'Ctrl+F'})`}>
+                  <Search size={15} aria-hidden="true" />
+                  <span className="hidden sm:inline">Find</span>
+                </button>
+                <button type="button" aria-pressed={wrapLines} onClick={() => setWrapLines((current) => !current)} className={`ghost-button ${wrapLines ? 'bg-white/10 text-white' : ''}`} aria-label="Toggle response word wrap" title="Toggle word wrap">
+                  <WrapText size={15} aria-hidden="true" />
+                  <span className="hidden md:inline">Wrap</span>
+                </button>
+                {isJson && (
+                  <button type="button" aria-pressed={showRaw} onClick={() => setShowRaw((current) => !current)} className="ghost-button" aria-label={showRaw ? 'Show pretty response' : 'Show raw response'} title={showRaw ? 'Switch to pretty-printed JSON' : 'Switch to raw response body'}>
+                    {showRaw ? 'Pretty' : 'Raw'}
+                  </button>
+                )}
                 <button type="button" onClick={onCompare} className="ghost-button" aria-label="Compare response body">
                   <GitCompareArrows size={16} aria-hidden="true" />
                   <span className="hidden sm:inline">Compare</span>
@@ -118,11 +154,12 @@ export function ResponsePane({
             <div role="tabpanel" id="response-panel-Body" aria-labelledby="response-tab-Body" className="flex min-h-0 flex-1 flex-col">
               {selectedHistoryTruncated && <p role="status" className="border-b border-amber-300/20 bg-amber-400/10 px-3 py-2 text-xs text-amber-100">Response body truncated in history.</p>}
               <CodeMirror
-                value={responseBody}
-                extensions={[json()]}
+                ref={editorRef}
+                value={displayedBody}
+                extensions={extensions}
                 theme="dark"
                 height="100%"
-                className="cm-fill"
+                className="cm-fill cm-readonly"
                 aria-label="Response body"
                 editable={false}
                 basicSetup={{ lineNumbers: true, foldGutter: false, highlightActiveLine: false }}

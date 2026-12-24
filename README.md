@@ -2,18 +2,21 @@
 
 APIman is a local API request workbench with a React/Vite frontend and an authenticated Hono/Node.js proxy. User-configured target requests go through the local backend; the browser does not call those targets directly.
 
-> **Status:** v2 MVP complete (SQLite schema v3, all 9 planned v2 features implemented; `npm run test:api`: 26 passed, `npm run test:ui`: 23 passed). See [v2-mvp-plan.md](plans/v2-mvp-plan.md) and [PROGRESS.md](plans/PROGRESS.md).
+> **Status:** v4 MVP complete (SQLite schema v6, all 9/9 v4 features implemented; `npm run test:api`: 34 passed, `npm run test:ui -- --workers=3`: 36 passed). See [v4-mvp-plan.md](plans/v4-mvp-plan.md) and [PROGRESS.md](plans/PROGRESS.md).
 
 ## Features
 
 - Build **GET**, **POST**, **PUT**, **PATCH**, **DELETE**, **HEAD**, and **OPTIONS** requests.
-- Edit URLs, synchronized query parameters, headers, and JSON request bodies (with formatting).
-- Send through the local authenticated proxy and inspect status, timing, size, headers, and body.
+- Edit URLs, synchronized query parameters, headers, structured encrypted **Auth** (`Bearer`, `Basic`, `API Key`), and request bodies (with JSON formatting, **Find & Replace**, and **Wrap** toggle).
+- Import and export **cURL** commands (with redacted export).
+- Manage per-user **Environments & Variables** (`{{var}}` highlighting and server-side substitution, encrypted `is_secret` values via `APIMAN_DATA_KEY`, and **duplicate environment** with secrets cleared).
+- Send through the local authenticated proxy (with in-flight **Cancel** support) and inspect status, timing, size, headers, and body (with read-only **Find**, **Wrap**, **Raw / Pretty**, **Download**, **Copy**, and **Compare**).
 - Keep up to 100 requests per user in persistent history. Restoring an entry loads its request settings and prior response; entries support delete-one, clear-all, and **JSON/TXT export** with explicit secret warnings and optional sensitive-header redaction.
-- Save requests in collections in each account's Personal workspace, with **drag-and-drop and up/down arrow reordering** (`sort_order`), smart Save/Update dirty-state disabling, and accessible in-app confirmation/prompt modals.
-- Compare payloads in the dedicated **JSON/TXT Compare view** (two side-by-side CodeMirror editors, optional JSON key sorting, visible diff highlighting, Paste/Copy/Clear/Compare controls, and a Response **Compare** shortcut).
+- Save requests in collections in each account's Personal workspace, with search filtering, **drag-and-drop and up/down arrow reordering** (`sort_order`), **duplication**, **redacted JSON export/import**, smart Save/Update dirty-state disabling, unsaved-changes confirmation guard, and accessible in-app confirmation/prompt modals.
+- Compare payloads in the dedicated **JSON/TXT Compare view** (two side-by-side CodeMirror editors, optional JSON key sorting, visible diff highlighting, Paste/Copy/Clear/Find & Replace/Compare controls, and a Response **Compare** shortcut).
+- Decode JWTs locally in the **Web Token** view (`Decoded only — signature NOT verified`, `exp`/`iat`/`nbf` timing status, and read-only **Find** in decoded payload).
 - Change your own password from the account menu (verifies current password, bumps `auth_version`, and revokes all other sessions and bearer tokens).
-- Admin tools: manage users (add, disable, update roles, reset passwords, delete — with self-delete/last-admin guardrails in both UI and API) and inspect the read-only, paginated **Audit log** with action filtering.
+- Admin tools: manage users (add, **Filter** by name/username/role, disable, update roles, reset passwords with confirmation banner, delete — with self-modification/last-admin guardrails), configure extensible **Feature Access** (`Workbench`, `Compare`, `Web Token` — enforced server-side with immediate session revocation on downgrade), and inspect the read-only, paginated **Audit log** with action filtering.
 - Hardened authentication with `scrypt` passwords, persistent hashed DB sessions, and **persistent SQLite login throttling** (`login_attempts`, `Retry-After` headers, optional `APIMAN_TRUST_PROXY`, and UI sign-in lock on `429` until the username changes).
 - Gate private-network access with an opt-in switch; cloud metadata targets remain blocked.
 
@@ -30,7 +33,7 @@ npm --prefix server install
 npm --prefix client install
 ```
 
-Create `.env` from `.env.example` and set a strong `PROXY_TOKEN_SECRET` (at least 16 characters). On first startup, APIman initializes `db/apiman.db` and chooses accounts in this order:
+Create `.env` from `.env.example` and set a strong `PROXY_TOKEN_SECRET` (at least 16 characters) and `APIMAN_DATA_KEY` (32-byte key in hex/base64/base64url for field-level AES-256-GCM encryption of saved auth credentials and secret environment variables). On first startup, APIman initializes `db/apiman.db` and chooses accounts in this order:
 
 1. Existing installations may optionally import `local-data/users.json` once when the database has no users. This legacy migration file is not required: for a fresh install, set `PROXY_AUTH_USER` and `PROXY_AUTH_PASSWORD` to create the first hashed admin account. After importing a legacy file, verify sign-in for every account, reset passwords that were stored in plaintext, then delete the file manually. APIman does not remove it itself.
 2. If there is no user file, `PROXY_AUTH_USER` and `PROXY_AUTH_PASSWORD` create a hashed bootstrap administrator. Those variables are used only while the database has no users; changing them later does not change saved accounts.
@@ -54,6 +57,9 @@ The default database is `db/apiman.db`; `APIMAN_DB_PATH` can select another path
 - `001_initial.sql` — initial users, sessions, workspaces, collections, saved requests, history, and audit events.
 - `002_datetime_timestamps.sql` — UTC ISO-8601 `TEXT` timestamps for `created_at`/`updated_at`.
 - `003_login_throttle.sql` — persistent `login_attempts` table for rate limiting.
+- `004_encrypted_auth.sql` — `auth_encrypted` column on `saved_requests` and `request_history`.
+- `005_environments.sql` — per-user `environments` and `environment_variables` tables with encrypted `is_secret` values.
+- `006_user_feature_access.sql` — extensible `user_feature_access` table for admin-managed per-user feature gating (backfills `workbench`, `compare`, and `webtoken` for existing users).
 
 Before an upgrade migration, APIman creates a backup in `db/backups/` and keeps the latest five.
 
@@ -78,7 +84,7 @@ The database and its backups may contain API keys, authorization headers, reques
 - Upstream requests time out after 30 seconds.
 - History export payloads are limited to 10 MiB (`APIMAN_HISTORY_EXPORT_MAX_BYTES`).
 - Login throttling enforces `user-ip` (default 5 attempts), `user` (≥ 15), and `ip` (≥ 20) caps over a 15-minute window (`APIMAN_LOGIN_MAX_ATTEMPTS`, `APIMAN_LOGIN_WINDOW_MS`). `X-Forwarded-For` is ignored unless `APIMAN_TRUST_PROXY=true`.
-- The proxy binds to loopback by default and restricts browser CORS to the local frontend origins.
+- The proxy binds to loopback by default and restricts browser CORS to the local frontend origins (`APIMAN_ALLOWED_ORIGINS` optionally extends allowed origins).
 
 ## Commands
 
@@ -94,7 +100,7 @@ The database and its backups may contain API keys, authorization headers, reques
 | `npm run test:all` | Run both API and UI Playwright suites |
 | `npm run security:precommit` | Run the staged-file safety check |
 
-Backend API specs live under `test/backend/` (`auth`, `proxy`, `history`, `history-export`, `rbac`, `audit-log-viewer`, `saved-reorder`, `login-throttling`, `security`, and `session-restart`) with shared helpers in `test/backend/support.ts`. UI specs live under `test/ui/` (`login`, `history`, `admin`, and `compare`). Both suites use isolated temporary SQLite databases and clean them up automatically after each run.
+Backend API specs live under `test/backend/` (`auth`, `auth-config`, `crypto`, `environments`, `feature-access`, `proxy`, `history`, `history-export`, `rbac`, `audit-log-viewer`, `saved-reorder`, `login-throttling`, `security`, `session-restart`, and `v4-portability`) with shared helpers in `test/backend/support.ts`. UI specs live under `test/ui/` (`account`, `admin`, `compare`, `history`, `login`, `saved`, `webtoken`, and `workbench`). Run UI tests in parallel with `npm run test:ui -- --workers=3` (each worker uses an isolated admin account `uiadmin-w<N>`). Both suites use isolated temporary SQLite databases and clean them up automatically after each run.
 
 To target another loopback server with the API suite, set `PLAYWRIGHT_BASE_URL` in the environment launching Playwright. DB-mutating specs are skipped unless `PLAYWRIGHT_ALLOW_DB_MUTATION=1` is also set.
 
@@ -103,6 +109,8 @@ To enable the staged-file safety hook in this checkout, run `git config core.hoo
 ## Project plans and progress
 
 - [Progress and resume index](plans/PROGRESS.md)
+- [v4 MVP plan](plans/v4-mvp-plan.md)
+- [v3 MVP plan](plans/v3-mvp-plan.md)
 - [v2 MVP plan](plans/v2-mvp-plan.md)
 - [UI login test plan](test/plans/ui-login.plan.md)
 

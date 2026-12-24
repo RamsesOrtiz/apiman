@@ -28,6 +28,7 @@ import type { ExecuteRequest, TokenRequest } from './types.js';
 import { db, closeDatabase } from './db.js';
 import { applyMigrations } from './migrations.js';
 import { createDataApi } from './data-api.js';
+import { getUserFeatures, userHasFeature } from './features.js';
 import { historyLimit } from './routes/shared.js';
 import {
   checkLoginThrottle,
@@ -183,6 +184,10 @@ app.post(
     } catch (err) {
       return authErrorResponse(c, err);
     }
+    if (!userHasFeature(c.get('executeUserId'), 'workbench')) {
+      c.header('Cache-Control', 'no-store');
+      return c.json({ error: 'Feature access required: workbench.' }, 403);
+    }
     await next();
   },
   bodyLimit({
@@ -266,7 +271,12 @@ app.get('/api/auth/session', (c) => {
   c.header('Cache-Control', 'no-store');
   const session = resolveActiveSession(readSessionId(c.req.header('cookie')));
   if (session) {
-    return c.json({ authenticated: true, displayName: session.displayName, user: { id: session.userId, username: session.username, displayName: session.displayName, role: session.role } });
+    const features = getUserFeatures(session.userId, session.role);
+    return c.json({
+      authenticated: true,
+      displayName: session.displayName,
+      user: { id: session.userId, username: session.username, displayName: session.displayName, role: session.role, features },
+    });
   }
   return c.json({ authenticated: false });
 });
