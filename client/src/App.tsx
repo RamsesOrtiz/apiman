@@ -50,6 +50,7 @@ import { ImportCurlModal } from './components/ImportCurlModal';
 import { EnvironmentsDialog } from './components/EnvironmentsDialog';
 import { CollectionsTransferModal } from './components/CollectionsTransferModal';
 import { FeatureAccessDialog } from './components/FeatureAccessDialog';
+import { RunnerView } from './components/RunnerView';
 import { TemplateInput } from './components/TemplateInput';
 import { AppHeader } from './components/AppHeader';
 import { RequestToolbar } from './components/RequestToolbar';
@@ -81,7 +82,7 @@ function App() {
   const [saveBusy, setSaveBusy] = useState(false);
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
   const [userRole, setUserRole] = useState<'admin' | 'user'>('user');
-  const [userFeatures, setUserFeatures] = useState<FeatureKey[]>(['workbench', 'compare', 'webtoken']);
+  const [userFeatures, setUserFeatures] = useState<FeatureKey[]>(['workbench', 'compare', 'webtoken', 'runner']);
   const [usersDialogOpen, setUsersDialogOpen] = useState(false);
   const [featureAccessOpen, setFeatureAccessOpen] = useState(false);
   const [auditDialogOpen, setAuditDialogOpen] = useState(false);
@@ -100,6 +101,7 @@ function App() {
   const [loginBusy, setLoginBusy] = useState(false);
   const [rateLimitedUsername, setRateLimitedUsername] = useState<string | null>(null);
   const [historyRailOpen, setHistoryRailOpen] = useState(true);
+  const [sidebarWidth, setSidebarWidth] = useState(280);
   const [historyDrawerOpen, setHistoryDrawerOpen] = useState(false);
   const [workView, setWorkView] = useState<WorkView>('Request');
   const [pageView, setPageView] = useState<PageView>('workbench');
@@ -187,10 +189,10 @@ function App() {
           if (payload.authenticated === true) {
             const role = payload.user?.role === 'admin' ? 'admin' : 'user';
             const features: FeatureKey[] = role === 'admin'
-              ? ['workbench', 'compare', 'webtoken']
+              ? ['workbench', 'compare', 'webtoken', 'runner']
               : Array.isArray(payload.user?.features)
                 ? payload.user.features
-                : ['workbench', 'compare', 'webtoken'];
+                : ['workbench', 'compare', 'webtoken', 'runner'];
             setCurrentUserId(typeof payload.user?.id === 'string' ? payload.user.id : null);
             setUserRole(role);
             setUserFeatures(features);
@@ -613,8 +615,9 @@ function App() {
   const savedPanelProps = { requests: savedRequests, collections, query: savedQuery, onQueryChange: setSavedQuery, selectedId: loadedSavedRequestId, onSelect: (id: string) => confirmDiscardIfDirty(() => { void restoreSavedRequest(id); }), onDuplicate: (id: string) => { void duplicateSaved(id); }, onDelete: (id: string) => { void deleteSaved(id); }, onMove: (id: string, collectionId: string | null) => { void moveSaved(id, collectionId); }, onReorderCollections: (orderedIds: string[]) => { void reorderCollections(orderedIds); }, onReorderRequests: (collectionId: string | null, orderedIds: string[]) => { void reorderRequests(collectionId, orderedIds); }, onRenameCollection: (id: string) => { void renameCollection(id); }, onDeleteCollection: (id: string) => { void deleteCollection(id); }, onAddCollection: () => { void addCollection(); }, onTransfer: () => setCollectionsTransferOpen(true) };
   const historyVisible = isWide ? historyRailOpen : historyDrawerOpen;
 
-  const allowedViews: PageView[] = userRole === 'admin' ? ['workbench', 'compare', 'webtoken'] : userFeatures;
+  const allowedViews: PageView[] = userRole === 'admin' ? ['workbench', 'compare', 'webtoken', 'runner'] : userFeatures;
   const hasWorkbench = allowedViews.includes('workbench');
+  const hasRunner = allowedViews.includes('runner');
   const hasCompare = allowedViews.includes('compare');
   const hasWebToken = allowedViews.includes('webtoken');
 
@@ -652,10 +655,62 @@ function App() {
           {hasWorkbench && (
       <div className={`min-h-0 flex-1 ${pageView === 'workbench' ? 'flex' : 'hidden'}`}>
         {isWide && historyRailOpen && (
-          <aside id="history-rail" aria-label="Request history" className="sidebar flex w-[236px] shrink-0 flex-col">
-            <RailTabs active={railTab} onChange={setRailTab} />
-            {railTab === 'History' ? <HistoryPanel {...historyPanelProps} /> : <SavedPanel {...savedPanelProps} />}
-          </aside>
+          <>
+            <aside
+              id="history-rail"
+              aria-label="Request history"
+              style={{ width: `${sidebarWidth}px` }}
+              className="sidebar flex shrink-0 flex-col"
+            >
+              <RailTabs active={railTab} onChange={setRailTab} />
+              {railTab === 'History' ? <HistoryPanel {...historyPanelProps} /> : <SavedPanel {...savedPanelProps} />}
+            </aside>
+            <div
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="Resize request sidebar"
+              aria-valuenow={sidebarWidth}
+              aria-valuemin={220}
+              aria-valuemax={520}
+              tabIndex={0}
+              title="Drag to resize sidebar (or use Left/Right arrow keys)"
+              onPointerDown={(event) => {
+                event.preventDefault();
+                const startX = event.clientX;
+                const startWidth = sidebarWidth;
+                const onMove = (moveEvent: PointerEvent) => {
+                  const next = Math.min(520, Math.max(220, startWidth + (moveEvent.clientX - startX)));
+                  setSidebarWidth(next);
+                };
+                const onUp = () => {
+                  window.removeEventListener('pointermove', onMove);
+                  window.removeEventListener('pointerup', onUp);
+                  document.body.style.cursor = '';
+                  document.body.style.userSelect = '';
+                };
+                document.body.style.cursor = 'col-resize';
+                document.body.style.userSelect = 'none';
+                window.addEventListener('pointermove', onMove);
+                window.addEventListener('pointerup', onUp);
+              }}
+              onKeyDown={(event) => {
+                if (event.key === 'ArrowLeft') {
+                  event.preventDefault();
+                  setSidebarWidth((w) => Math.max(220, w - 16));
+                } else if (event.key === 'ArrowRight') {
+                  event.preventDefault();
+                  setSidebarWidth((w) => Math.min(520, w + 16));
+                } else if (event.key === 'Home') {
+                  event.preventDefault();
+                  setSidebarWidth(220);
+                } else if (event.key === 'End') {
+                  event.preventDefault();
+                  setSidebarWidth(520);
+                }
+              }}
+              className="w-1 shrink-0 cursor-col-resize bg-transparent transition-colors hover:bg-sky-400/50 focus-visible:bg-sky-400 focus-visible:outline-none"
+            />
+          </>
         )}
 
         {!isWide && historyDrawerOpen && (
@@ -783,6 +838,12 @@ function App() {
         </main>
       </div>
           )}
+
+      {hasRunner && (
+        <div className={`min-h-0 flex-1 ${pageView === 'runner' ? 'flex' : 'hidden'}`}>
+          <RunnerView active={pageView === 'runner'} />
+        </div>
+      )}
 
       {hasCompare && (
         <div className={`min-h-0 flex-1 ${pageView === 'compare' ? 'flex' : 'hidden'}`}>

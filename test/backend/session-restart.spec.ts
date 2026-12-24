@@ -34,24 +34,30 @@ async function stopServer(child: ChildProcess): Promise<void> {
   });
 }
 
+async function getFreePort(): Promise<number> {
+  const probe = net.createServer();
+  await new Promise<void>((resolve, reject) => probe.once('error', reject).listen(0, '127.0.0.1', resolve));
+  const address = probe.address();
+  await new Promise<void>((resolve) => probe.close(() => resolve()));
+  if (!address || typeof address === 'string') throw new Error('Could not allocate ephemeral port.');
+  return address.port;
+}
+
 test('AUTH-RESTART: database session survives a server restart', async () => {
   test.skip(process.env.PLAYWRIGHT_EXTERNAL_SERVER === '1', 'This test starts a dedicated local database server.');
-  const probe = net.createServer();
-  try { await new Promise<void>((resolve, reject) => probe.once('error', reject).listen(3096, '127.0.0.1', resolve)); }
-  catch { test.skip(true, 'Port 3096 is already in use; refusing to touch a pre-existing server.'); return; }
-  await new Promise<void>((resolve) => probe.close(() => resolve()));
+  const port = await getFreePort();
   mkdirSync(dbDirectory, { recursive: true });
   for (const suffix of ['', '-wal', '-shm', '-journal']) rmSync(`${dbPath}${suffix}`, { force: true });
   let child: ChildProcess | undefined;
   let context: APIRequestContext | undefined;
   try {
-    child = await startServer(3096, 'tmp/playwright/restart-session.db');
-    context = await apiRequest.newContext({ baseURL: 'http://127.0.0.1:3096' });
+    child = await startServer(port, 'tmp/playwright/restart-session.db');
+    context = await apiRequest.newContext({ baseURL: `http://127.0.0.1:${port}` });
     const uiHeaders = { Origin: 'http://127.0.0.1:5173', 'X-Apiman-Client': 'local-ui' };
     const login = await context.post('/api/auth/session', { headers: uiHeaders, data: { username: 'restartadmin', password: 'restart-admin-password' } });
     expect(login.status()).toBe(200);
     await stopServer(child); child = undefined;
-    child = await startServer(3096, 'tmp/playwright/restart-session.db');
+    child = await startServer(port, 'tmp/playwright/restart-session.db');
     const session = await context.get('/api/auth/session', { headers: { 'X-Apiman-Client': 'local-ui' } });
     expect(session.status()).toBe(200);
     expect((await session.json()).authenticated).toBe(true);
@@ -66,13 +72,9 @@ test('AUTH-RESTART: database session survives a server restart', async () => {
 
 test('AUTH-IMPORT: local users are imported once and then SQLite is authoritative', async () => {
   test.skip(process.env.PLAYWRIGHT_EXTERNAL_SERVER === '1', 'This test starts a dedicated local database server.');
-  const port = 3095;
+  const port = await getFreePort();
   const fixturePath = path.join(dbDirectory, 'users-import.json');
   const importDbPath = path.join(dbDirectory, 'users-import.db');
-  const probe = net.createServer();
-  try { await new Promise<void>((resolve, reject) => probe.once('error', reject).listen(port, '127.0.0.1', resolve)); }
-  catch { test.skip(true, 'Port 3095 is already in use; refusing to touch a pre-existing server.'); return; }
-  await new Promise<void>((resolve) => probe.close(() => resolve()));
   mkdirSync(dbDirectory, { recursive: true });
   writeFileSync(fixturePath, JSON.stringify([{ username: 'importeduser', displayName: 'Imported User', password: 'import-password-123', roles: ['user'] }]));
   let child: ChildProcess | undefined; let context: APIRequestContext | undefined;

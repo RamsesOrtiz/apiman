@@ -2,7 +2,7 @@ import type { MiddlewareHandler } from 'hono';
 import { getUserById } from './auth.js';
 import { db } from './db.js';
 
-export const FEATURE_KEYS = ['workbench', 'compare', 'webtoken'] as const;
+export const FEATURE_KEYS = ['workbench', 'compare', 'webtoken', 'runner'] as const;
 export type FeatureKey = (typeof FEATURE_KEYS)[number];
 
 export interface FeatureDescriptor {
@@ -34,6 +34,13 @@ export const FEATURE_CATALOG: readonly FeatureDescriptor[] = [
     description: 'Local JWT decoder and claim timing inspector.',
     defaultEnabled: true,
     enforcement: 'ui',
+  },
+  {
+    key: 'runner',
+    label: 'Runner',
+    description: 'Run multiple saved collections/requests sequentially with environment validation and JSON export.',
+    defaultEnabled: true,
+    enforcement: 'server+ui',
   },
 ];
 

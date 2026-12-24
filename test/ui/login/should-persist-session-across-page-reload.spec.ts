@@ -1,10 +1,9 @@
-import { test, expect } from '@playwright/test';
-import { signIn } from '../support.js';
-test('should-persist-session-across-page-reload', async ({ page }) => {
-  // spec: test/plans/ui-login.plan.md; seed: test/ui/seed.spec.ts
-  await page.goto('/');
-  await signIn(page);
+import { expect, test } from '../fixtures';
+
+test('should-persist-session-across-page-reload', async ({ page, loginPage, workbenchPage, workerAdmin }) => {
+  await loginPage.goto();
+  await loginPage.signInAs(workerAdmin.username, workerAdmin.password);
   await page.reload();
-  await expect(page.getByRole('button', { name: 'Send' })).toBeVisible();
-  await expect(page.getByRole('button', { name: /uiadmin/i })).toBeVisible();
+  await expect(workbenchPage.sendButton).toBeVisible();
+  await expect(page.getByRole('button', { name: new RegExp(workerAdmin.username, 'i') })).toBeVisible();
 });

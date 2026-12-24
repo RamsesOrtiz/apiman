@@ -19,6 +19,7 @@ import {
 import { registerAdminRoutes } from './routes/admin.js';
 import { registerEnvironmentRoutes } from './routes/environments.js';
 import { registerHistoryRoutes } from './routes/history.js';
+import { registerRunnerRoutes } from './routes/runner.js';
 import { registerSavedRoutes } from './routes/saved.js';
 import { apiError, isPlainObject, parseBody, type ApiContext } from './routes/shared.js';
 
@@ -129,6 +130,7 @@ export function createDataApi(): Hono<{ Variables: { userId: string } }> {
   registerSavedRoutes(api);
   registerHistoryRoutes(api);
   registerEnvironmentRoutes(api);
+  registerRunnerRoutes(api);
 
   return api;
 }

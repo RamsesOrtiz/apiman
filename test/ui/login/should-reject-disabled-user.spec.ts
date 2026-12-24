@@ -1,12 +1,14 @@
-import { test, expect } from '@playwright/test';
-import { createUser, openLogin } from '../support.js';
-test('should-reject-disabled-user', async ({ page }, testInfo) => {
-  // spec: test/plans/ui-login.plan.md; seed: test/ui/seed.spec.ts
-  const user = await createUser(page, testInfo, { disabled: true });
-  await openLogin(page);
-  await page.getByRole('textbox', { name: 'Username' }).fill(user.username);
-  await page.getByRole('textbox', { name: 'Password' }).fill(user.password);
-  await page.getByRole('button', { name: 'Sign in' }).click();
-  await expect(page.getByRole('alert')).toContainText('Invalid username or password.');
-  await expect(page.getByRole('heading', { name: 'Sign in to continue' })).toBeVisible();
+import { expect, test } from '../fixtures';
+
+test('should-reject-disabled-user', async ({ api, loginPage }, testInfo) => {
+  const user = await api.createUser({
+    username: `ui-${testInfo.workerIndex}-${Date.now()}-dis`,
+    displayName: 'UI Regular',
+    disabled: true,
+  });
+  await loginPage.goto();
+  await loginPage.fillCredentials(user.username, user.password);
+  await loginPage.submit();
+  await expect(loginPage.errorAlert).toContainText('Invalid username or password.');
+  await expect(loginPage.heading).toBeVisible();
 });

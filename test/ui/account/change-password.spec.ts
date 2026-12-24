@@ -1,38 +1,27 @@
-import { expect, test } from '@playwright/test';
-import { createUser, openAccountMenu, openLogin } from '../support';
+import { expect, test } from '../fixtures';
 
-test('should-validate-and-change-password-from-account-menu', async ({ page }, testInfo) => {
-  const user = await createUser(page, testInfo);
-  await openLogin(page);
-  await page.getByRole('textbox', { name: 'Username' }).fill(user.username);
-  await page.getByRole('textbox', { name: 'Password' }).fill(user.password);
-  await page.getByRole('button', { name: 'Sign in' }).click();
-  await expect(page.getByRole('button', { name: /UI Regular/i })).toBeVisible();
+test('should-validate-and-change-password-from-account-menu', async ({ api, loginPage, changePasswordDialog }, testInfo) => {
+  const username = `ui-${testInfo.workerIndex}-${Date.now()}-pw`;
+  const user = await api.createUser({ username, displayName: 'UI Regular' });
 
-  await openAccountMenu(page);
-  await page.getByRole('menuitem', { name: 'Change password' }).click();
+  await loginPage.goto();
+  await loginPage.signInAs(user.username, user.password, /UI Regular/i);
 
-  const dialog = page.getByRole('dialog', { name: 'Change password' });
-  await expect(dialog).toBeVisible();
+  await loginPage.openMenuItem('Change password');
+  await expect(changePasswordDialog.root).toBeVisible();
 
   // Mismatched confirmation shows inline error.
-  await dialog.getByLabel('Current password').fill(user.password);
-  await dialog.getByLabel('New password', { exact: true }).fill('new-valid-password-999');
-  await dialog.getByLabel('Confirm new password').fill('different-password-999');
-  await dialog.getByRole('button', { name: 'Update password' }).click();
-  await expect(dialog.getByRole('alert')).toContainText('do not match');
+  await changePasswordDialog.submit(user.password, 'new-valid-password-999', 'different-password-999');
+  await expect(changePasswordDialog.root.getByRole('alert')).toContainText('do not match');
 
   // Wrong current password -> 401 inline error.
-  await dialog.getByLabel('Current password').fill('wrong-current-password');
-  await dialog.getByLabel('Confirm new password').fill('new-valid-password-999');
-  await dialog.getByRole('button', { name: 'Update password' }).click();
-  await expect(dialog.getByRole('alert')).toContainText('incorrect');
+  await changePasswordDialog.submit('wrong-current-password', 'new-valid-password-999');
+  await expect(changePasswordDialog.root.getByRole('alert')).toContainText('incorrect');
 
   // Valid change succeeds and clears password fields.
-  await dialog.getByLabel('Current password').fill(user.password);
-  await dialog.getByRole('button', { name: 'Update password' }).click();
-  await expect(dialog.getByRole('status')).toContainText('Password updated');
-  await expect(dialog.getByLabel('Current password')).toHaveValue('');
-  await expect(dialog.getByLabel('New password', { exact: true })).toHaveValue('');
-  await expect(dialog.getByLabel('Confirm new password')).toHaveValue('');
+  await changePasswordDialog.submit(user.password, 'new-valid-password-999');
+  await expect(changePasswordDialog.root.getByRole('status')).toContainText('Password updated');
+  await expect(changePasswordDialog.currentPasswordInput).toHaveValue('');
+  await expect(changePasswordDialog.newPasswordInput).toHaveValue('');
+  await expect(changePasswordDialog.confirmPasswordInput).toHaveValue('');
 });

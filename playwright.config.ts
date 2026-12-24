@@ -2,6 +2,7 @@ import process from 'node:process';
 import path from 'node:path';
 import { mkdirSync } from 'node:fs';
 import { defineConfig } from '@playwright/test';
+import { uiConfig } from './test/ui/config';
 
 const root = process.cwd();
 const scope = process.env.APIMAN_TEST_SCOPE ?? 'all';
@@ -95,27 +96,28 @@ export default defineConfig({
       testDir: './test/ui',
       testMatch: '**/*.spec.ts',
       outputDir: './test-results/ui/artifacts',
-      use: { baseURL: 'http://127.0.0.1:5173', browserName: 'chromium', screenshot: 'only-on-failure' },
+      use: { baseURL: uiConfig.baseUrl, browserName: 'chromium', screenshot: 'only-on-failure' },
       webServer: [
         {
           command: 'npm --prefix server run dev',
-          url: 'http://127.0.0.1:3098/api/health',
+          url: uiConfig.healthUrl(),
           reuseExistingServer: false,
           timeout: 120_000,
           env: {
-            HOST: '127.0.0.1',
-            PORT: '3098',
-            PROXY_AUTH_USER: 'uiadmin',
-            PROXY_AUTH_PASSWORD: 'ui-admin-password-123',
+            HOST: uiConfig.apiHost,
+            PORT: uiConfig.apiPort,
+            PROXY_AUTH_USER: uiConfig.admin.username,
+            PROXY_AUTH_PASSWORD: uiConfig.admin.password,
             PROXY_TOKEN_SECRET: 'ui-playwright-test-secret-at-least-32-chars',
             APIMAN_DATA_KEY: 'ui-playwright-data-key-at-least-32-chars-long!',
             APIMAN_DB_PATH: uiDbPath,
             APIMAN_USERS_IMPORT: 'off',
+            APIMAN_RUNNER_MAX_REQUESTS: String(uiConfig.maxRunnerRequests),
           },
         },
         {
-          command: 'npm --prefix client run dev -- --config vite.ui.config.ts --host 127.0.0.1 --port 5173 --strictPort',
-          url: 'http://127.0.0.1:5173',
+          command: `npm --prefix client run dev -- --config vite.ui.config.ts --host ${uiConfig.baseHost} --port ${uiConfig.basePort} --strictPort`,
+          url: uiConfig.baseUrl,
           reuseExistingServer: false,
           timeout: 120_000,
         },
