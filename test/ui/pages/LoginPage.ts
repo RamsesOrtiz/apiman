@@ -44,6 +44,6 @@ export class LoginPage extends BasePage {
   async signInAs(username: string, password: string, expectedLabel: string | RegExp = new RegExp(username, 'i')): Promise<void> {
     await this.fillCredentials(username, password);
     await this.submit();
-    await expect(this.page.getByRole('button', { name: expectedLabel })).toBeVisible();
+    await expect(this.page.locator('header').getByRole('button', { name: expectedLabel })).toBeVisible();
   }
 }

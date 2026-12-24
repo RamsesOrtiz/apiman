@@ -50,6 +50,7 @@ import { ImportCurlModal } from './components/ImportCurlModal';
 import { EnvironmentsDialog } from './components/EnvironmentsDialog';
 import { CollectionsTransferModal } from './components/CollectionsTransferModal';
 import { FeatureAccessDialog } from './components/FeatureAccessDialog';
+import { MocksView } from './components/MocksView';
 import { RunnerView } from './components/RunnerView';
 import { TemplateInput } from './components/TemplateInput';
 import { AppHeader } from './components/AppHeader';
@@ -82,7 +83,7 @@ function App() {
   const [saveBusy, setSaveBusy] = useState(false);
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
   const [userRole, setUserRole] = useState<'admin' | 'user'>('user');
-  const [userFeatures, setUserFeatures] = useState<FeatureKey[]>(['workbench', 'compare', 'webtoken', 'runner']);
+  const [userFeatures, setUserFeatures] = useState<FeatureKey[]>(['workbench', 'compare', 'webtoken', 'runner', 'mocks']);
   const [usersDialogOpen, setUsersDialogOpen] = useState(false);
   const [featureAccessOpen, setFeatureAccessOpen] = useState(false);
   const [auditDialogOpen, setAuditDialogOpen] = useState(false);
@@ -189,10 +190,10 @@ function App() {
           if (payload.authenticated === true) {
             const role = payload.user?.role === 'admin' ? 'admin' : 'user';
             const features: FeatureKey[] = role === 'admin'
-              ? ['workbench', 'compare', 'webtoken', 'runner']
+              ? ['workbench', 'compare', 'webtoken', 'runner', 'mocks']
               : Array.isArray(payload.user?.features)
                 ? payload.user.features
-                : ['workbench', 'compare', 'webtoken', 'runner'];
+                : ['workbench', 'compare', 'webtoken', 'runner', 'mocks'];
             setCurrentUserId(typeof payload.user?.id === 'string' ? payload.user.id : null);
             setUserRole(role);
             setUserFeatures(features);
@@ -615,9 +616,10 @@ function App() {
   const savedPanelProps = { requests: savedRequests, collections, query: savedQuery, onQueryChange: setSavedQuery, selectedId: loadedSavedRequestId, onSelect: (id: string) => confirmDiscardIfDirty(() => { void restoreSavedRequest(id); }), onDuplicate: (id: string) => { void duplicateSaved(id); }, onDelete: (id: string) => { void deleteSaved(id); }, onMove: (id: string, collectionId: string | null) => { void moveSaved(id, collectionId); }, onReorderCollections: (orderedIds: string[]) => { void reorderCollections(orderedIds); }, onReorderRequests: (collectionId: string | null, orderedIds: string[]) => { void reorderRequests(collectionId, orderedIds); }, onRenameCollection: (id: string) => { void renameCollection(id); }, onDeleteCollection: (id: string) => { void deleteCollection(id); }, onAddCollection: () => { void addCollection(); }, onTransfer: () => setCollectionsTransferOpen(true) };
   const historyVisible = isWide ? historyRailOpen : historyDrawerOpen;
 
-  const allowedViews: PageView[] = userRole === 'admin' ? ['workbench', 'compare', 'webtoken', 'runner'] : userFeatures;
+  const allowedViews: PageView[] = userRole === 'admin' ? ['workbench', 'compare', 'webtoken', 'runner', 'mocks'] : userFeatures;
   const hasWorkbench = allowedViews.includes('workbench');
   const hasRunner = allowedViews.includes('runner');
+  const hasMocks = allowedViews.includes('mocks');
   const hasCompare = allowedViews.includes('compare');
   const hasWebToken = allowedViews.includes('webtoken');
 
@@ -842,6 +844,22 @@ function App() {
       {hasRunner && (
         <div className={`min-h-0 flex-1 ${pageView === 'runner' ? 'flex' : 'hidden'}`}>
           <RunnerView active={pageView === 'runner'} />
+        </div>
+      )}
+
+      {hasMocks && (
+        <div className={`min-h-0 flex-1 ${pageView === 'mocks' ? 'flex' : 'hidden'}`}>
+          <MocksView
+            active={pageView === 'mocks'}
+            onTestInWorkbench={(mockMethod, mockUrl) => {
+              setMethod(mockMethod);
+              changeUrl(mockUrl);
+              setAllowPrivateNetwork(true);
+              setResponse(null);
+              setRequestError('');
+              setPageView('workbench');
+            }}
+          />
         </div>
       )}
 

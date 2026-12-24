@@ -16,11 +16,11 @@ export class BasePage {
     return this.page.getByRole('button', { name: /Hide request sidebar|Show request sidebar/i });
   }
 
-  tabButton(label: 'Workbench' | 'Runner' | 'Compare' | 'Web Token'): Locator {
+  tabButton(label: 'Workbench' | 'Runner' | 'API Mock' | 'Compare' | 'Web Token'): Locator {
     return this.workspaceNav.getByRole('button', { name: label, exact: true });
   }
 
-  async openView(label: 'Workbench' | 'Runner' | 'Compare' | 'Web Token'): Promise<void> {
+  async openView(label: 'Workbench' | 'Runner' | 'API Mock' | 'Compare' | 'Web Token'): Promise<void> {
     await this.tabButton(label).click();
   }
 

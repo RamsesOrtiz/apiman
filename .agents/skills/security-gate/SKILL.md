@@ -50,13 +50,13 @@ Run from the repository root (`apiman/`):
 ```bash
 npm run typecheck
 npm run build
-npx playwright test test/backend/api-smoke.spec.ts
+npm run test:api
 npm audit --audit-level=high
 npm --prefix server audit --audit-level=high
 npm --prefix client audit --audit-level=high
 ```
 
-Run `npx playwright test test/backend/api-smoke.spec.ts` ([api-smoke.spec.ts](../../test/backend/api-smoke.spec.ts)) whenever `server/src/`, auth, or proxy security rules are modified to verify auth enforcement (`401`), SSRF/metadata blocking (`403`), and CRLF header rejection (`400`).
+Run `npm run test:api` whenever `server/src/`, auth, or proxy security rules are modified to verify auth enforcement (`401`), SSRF/metadata blocking (`403`), and CRLF header rejection (`400`).
 
 ## Blocking Policy
 

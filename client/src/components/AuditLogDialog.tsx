@@ -37,6 +37,9 @@ const AUDIT_ACTIONS = [
   'environment.deleted',
   'environment.variables_updated',
   'runner.executed',
+  'mock.created',
+  'mock.updated',
+  'mock.deleted',
   'users.bootstrap_admin',
   'users.migrated_from_json',
 ] as const;
