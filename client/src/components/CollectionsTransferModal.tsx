@@ -14,6 +14,7 @@ export function CollectionsTransferModal({
   onClose: () => void;
 }) {
   const titleId = useId();
+  const exportBtnRef = useRef<HTMLButtonElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [redactSecrets, setRedactSecrets] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -91,6 +92,7 @@ export function CollectionsTransferModal({
       role="dialog"
       labelledBy={titleId}
       onClose={onClose}
+      initialFocusRef={exportBtnRef}
       className="panel flex w-full max-w-md flex-col overflow-hidden shadow-2xl"
     >
       <header className="panel-heading flex h-12 shrink-0 items-center justify-between gap-2 px-4">
@@ -118,7 +120,7 @@ export function CollectionsTransferModal({
               Unredacted exports may contain plaintext API keys, tokens, and cookies. Store carefully.
             </p>
           )}
-          <button type="button" disabled={busy || !workspaceId} onClick={() => void handleExport()} className="secondary-button w-full">
+          <button ref={exportBtnRef} type="button" disabled={busy || !workspaceId} onClick={() => void handleExport()} className="secondary-button w-full">
             <Download size={15} aria-hidden="true" /> Export collections JSON
           </button>
         </section>
