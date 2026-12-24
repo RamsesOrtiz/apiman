@@ -13,12 +13,14 @@ export function AppHeader({
   historyVisible,
   onToggleHistory,
   pageView,
+  allowedViews,
   onPageViewChange,
   displayName,
   isAdmin,
   accountMenuOpen,
   onAccountMenuOpenChange,
   onOpenUsers,
+  onOpenFeatureAccess,
   onOpenAudit,
   onOpenChangePassword,
   onSignOut,
@@ -27,17 +29,21 @@ export function AppHeader({
   historyVisible: boolean;
   onToggleHistory: () => void;
   pageView: PageView;
+  allowedViews: PageView[];
   onPageViewChange: (view: PageView) => void;
   displayName: string;
   isAdmin: boolean;
   accountMenuOpen: boolean;
   onAccountMenuOpenChange: (open: boolean) => void;
   onOpenUsers: () => void;
+  onOpenFeatureAccess: () => void;
   onOpenAudit: () => void;
   onOpenChangePassword: () => void;
   onSignOut: () => void;
 }) {
   const initials = displayName.trim().split(/\s+/).slice(0, 2).map((part) => Array.from(part)[0]).join('').toUpperCase();
+  const visibleTabs = PAGE_TABS.filter((tab) => allowedViews.includes(tab.id));
+  const hasWorkbench = allowedViews.includes('workbench');
 
   function menuAction(action: () => void) {
     return () => { action(); onAccountMenuOpenChange(false); };
@@ -46,27 +52,31 @@ export function AppHeader({
   return (
     <header className="topbar flex shrink-0 items-center justify-between gap-2 px-3 sm:gap-3 sm:px-4">
       <div className="flex min-w-0 items-center gap-2">
-        <IconButton label={historyVisible ? 'Hide request sidebar' : 'Show request sidebar'} tooltipAlign="left" aria-expanded={historyVisible} aria-controls={isWide ? 'history-rail' : 'history-drawer'} onClick={onToggleHistory}>
-          {historyVisible ? <PanelLeftClose size={18} /> : <PanelLeftOpen size={18} />}
-        </IconButton>
+        {hasWorkbench && (
+          <IconButton label={historyVisible ? 'Hide request sidebar' : 'Show request sidebar'} tooltipAlign="left" aria-expanded={historyVisible} aria-controls={isWide ? 'history-rail' : 'history-drawer'} onClick={onToggleHistory}>
+            {historyVisible ? <PanelLeftClose size={18} /> : <PanelLeftOpen size={18} />}
+          </IconButton>
+        )}
         <img src="/APIman.ico" alt="" className="h-8 w-8 shrink-0 rounded-lg object-cover" aria-hidden="true" />
         <div className="hidden min-w-0 leading-tight sm:block">
           <p className="text-sm font-semibold text-slate-100">APIman</p>
           <p className="hidden text-xs text-slate-400 md:block">Local API workbench</p>
         </div>
-        <nav aria-label="Workspace view" className="ml-1 inline-flex min-w-0 shrink overflow-x-auto rounded-lg border border-white/10 bg-[var(--surface-inset)] p-0.5 sm:ml-2">
-          {PAGE_TABS.map(({ id, label, icon: Icon }) => (
-            <button
-              key={id}
-              type="button"
-              aria-pressed={pageView === id}
-              onClick={() => onPageViewChange(id)}
-              className={`inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-medium sm:px-2.5 ${pageView === id ? 'bg-slate-700/80 text-white' : 'text-slate-400 hover:text-slate-100'}`}
-            >
-              {Icon && <Icon size={13} aria-hidden="true" className="hidden sm:inline" />} {label}
-            </button>
-          ))}
-        </nav>
+        {visibleTabs.length > 0 && (
+          <nav aria-label="Workspace view" className="ml-1 inline-flex min-w-0 shrink overflow-x-auto rounded-lg border border-white/10 bg-[var(--surface-inset)] p-0.5 sm:ml-2">
+            {visibleTabs.map(({ id, label, icon: Icon }) => (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={pageView === id}
+                onClick={() => onPageViewChange(id)}
+                className={`inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-medium sm:px-2.5 ${pageView === id ? 'bg-slate-700/80 text-white' : 'text-slate-400 hover:text-slate-100'}`}
+              >
+                {Icon && <Icon size={13} aria-hidden="true" className="hidden sm:inline" />} {label}
+              </button>
+            ))}
+          </nav>
+        )}
       </div>
       <div className="relative shrink-0" onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) onAccountMenuOpenChange(false); }}>
         <button type="button" className="account-button" aria-label={`Account menu for ${displayName}`} aria-haspopup="menu" aria-expanded={accountMenuOpen} onClick={() => onAccountMenuOpenChange(!accountMenuOpen)}>
@@ -81,6 +91,7 @@ export function AppHeader({
               <p className="truncate text-sm font-medium text-slate-100">{displayName}</p>
             </div>
             {isAdmin && <button type="button" role="menuitem" className="menu-item mt-1 text-slate-200 hover:bg-white/[0.06]" onClick={menuAction(onOpenUsers)}><Rows3 size={16} aria-hidden="true" /> Users</button>}
+            {isAdmin && <button type="button" role="menuitem" className="menu-item mt-1 text-slate-200 hover:bg-white/[0.06]" onClick={menuAction(onOpenFeatureAccess)}><LockKeyhole size={16} aria-hidden="true" /> Feature Access</button>}
             {isAdmin && <button type="button" role="menuitem" className="menu-item mt-1 text-slate-200 hover:bg-white/[0.06]" onClick={menuAction(onOpenAudit)}><ShieldCheck size={16} aria-hidden="true" /> Audit log</button>}
             <button type="button" role="menuitem" className="menu-item mt-1 text-slate-200 hover:bg-white/[0.06]" onClick={menuAction(onOpenChangePassword)}><LockKeyhole size={16} aria-hidden="true" /> Change password</button>
             <button type="button" role="menuitem" className="menu-item mt-1 text-rose-200 hover:bg-rose-400/10" onClick={onSignOut}><LogOut size={16} aria-hidden="true" /> Log out</button>

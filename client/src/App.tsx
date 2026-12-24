@@ -8,6 +8,7 @@ import type { ReactCodeMirrorRef } from '@uiw/react-codemirror';
 import { isolateHistory } from '@codemirror/commands';
 import { ChevronDown, Send, X } from 'lucide-react';
 import type {
+  FeatureKey,
   HistoryItem,
   HttpMethod,
   KeyValueRow,
@@ -47,6 +48,8 @@ import { CompareView } from './components/CompareView';
 import { WebTokenView } from './components/WebTokenView';
 import { ImportCurlModal } from './components/ImportCurlModal';
 import { EnvironmentsDialog } from './components/EnvironmentsDialog';
+import { CollectionsTransferModal } from './components/CollectionsTransferModal';
+import { FeatureAccessDialog } from './components/FeatureAccessDialog';
 import { TemplateInput } from './components/TemplateInput';
 import { AppHeader } from './components/AppHeader';
 import { RequestToolbar } from './components/RequestToolbar';
@@ -78,12 +81,15 @@ function App() {
   const [saveBusy, setSaveBusy] = useState(false);
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
   const [userRole, setUserRole] = useState<'admin' | 'user'>('user');
+  const [userFeatures, setUserFeatures] = useState<FeatureKey[]>(['workbench', 'compare', 'webtoken']);
   const [usersDialogOpen, setUsersDialogOpen] = useState(false);
+  const [featureAccessOpen, setFeatureAccessOpen] = useState(false);
   const [auditDialogOpen, setAuditDialogOpen] = useState(false);
   const [changePasswordOpen, setChangePasswordOpen] = useState(false);
   const [exportHistoryOpen, setExportHistoryOpen] = useState(false);
   const [importCurlOpen, setImportCurlOpen] = useState(false);
   const [environmentsOpen, setEnvironmentsOpen] = useState(false);
+  const [collectionsTransferOpen, setCollectionsTransferOpen] = useState(false);
   const [sessionChecked, setSessionChecked] = useState(false);
   const [authenticated, setAuthenticated] = useState(false);
   const [displayName, setDisplayName] = useState('User');
@@ -155,6 +161,7 @@ function App() {
     setSavedQuery,
     loadSavedData,
     moveSaved,
+    duplicateSaved,
     reorderCollections,
     reorderRequests,
   } = useSavedRequests(setRequestError);
@@ -169,16 +176,32 @@ function App() {
     void fetch('/api/auth/session', { cache: 'no-store' })
       .then(async (result) => {
         if (!result.ok) throw new Error('Could not check the sign-in session.');
-        const payload = (await result.json()) as { authenticated?: boolean; displayName?: string; user?: { id?: string; role?: string } };
+        const payload = (await result.json()) as {
+          authenticated?: boolean;
+          displayName?: string;
+          user?: { id?: string; role?: string; features?: FeatureKey[] };
+        };
         if (active) {
           setAuthenticated(payload.authenticated === true);
           if (payload.authenticated === true && payload.displayName) setDisplayName(payload.displayName);
           if (payload.authenticated === true) {
+            const role = payload.user?.role === 'admin' ? 'admin' : 'user';
+            const features: FeatureKey[] = role === 'admin'
+              ? ['workbench', 'compare', 'webtoken']
+              : Array.isArray(payload.user?.features)
+                ? payload.user.features
+                : ['workbench', 'compare', 'webtoken'];
             setCurrentUserId(typeof payload.user?.id === 'string' ? payload.user.id : null);
-            setUserRole(payload.user?.role === 'admin' ? 'admin' : 'user');
-            void loadHistory();
-            void loadSavedData();
-            void loadEnvironments();
+            setUserRole(role);
+            setUserFeatures(features);
+            if (features.length > 0) {
+              setPageView((current) => (features.includes(current) ? current : features[0]!));
+            }
+            if (features.includes('workbench')) {
+              void loadHistory();
+              void loadSavedData();
+              void loadEnvironments();
+            }
           }
         }
       })
@@ -211,6 +234,7 @@ function App() {
         setHistoryDrawerOpen(false);
         setAccountMenuOpen(false);
         setUsersDialogOpen(false);
+        setFeatureAccessOpen(false);
         setAuditDialogOpen(false);
         setChangePasswordOpen(false);
         setExportHistoryOpen(false);
@@ -433,11 +457,29 @@ function App() {
     } catch (error) { setRequestError(error instanceof Error ? error.message : 'Could not load this history entry.'); }
   }
 
+  function confirmDiscardIfDirty(action: () => void) {
+    if (!hasUnsavedChanges) {
+      action();
+      return;
+    }
+    setConfirmDialog({
+      title: 'Discard unsaved changes?',
+      description: 'Your current request has unsaved edits. Continuing will replace them.',
+      confirmLabel: 'Discard changes',
+      tone: 'danger',
+      onConfirm: async () => {
+        action();
+      },
+    });
+  }
+
   function startNewRequest() {
-    setMethod('GET'); setUrl(DEFAULT_URL); setParams([]); setHeaders(defaultHeaders()); setAuth({ type: 'none' }); setAuthDecryptError(false); replaceRequestBody('');
-    setResponse(null); setRequestError(''); setSelectedHistoryId(null);
-    setLoadedSavedRequestId(null); setLoadedSavedName(''); setLoadedSavedSnapshot('');
-    setRequestTab('Params'); setWorkView('Request'); urlInputRef.current?.focus();
+    confirmDiscardIfDirty(() => {
+      setMethod('GET'); setUrl(DEFAULT_URL); setParams([]); setHeaders(defaultHeaders()); setAuth({ type: 'none' }); setAuthDecryptError(false); replaceRequestBody('');
+      setResponse(null); setRequestError(''); setSelectedHistoryId(null);
+      setLoadedSavedRequestId(null); setLoadedSavedName(''); setLoadedSavedSnapshot('');
+      setRequestTab('Params'); setWorkView('Request'); urlInputRef.current?.focus();
+    });
   }
 
   function addRow(tab: 'Params' | 'Headers') {
@@ -567,9 +609,14 @@ function App() {
     return <LoginScreen username={loginUsername} password={loginPassword} error={loginError} busy={loginBusy} rateLimited={rateLimited} onUsernameChange={setLoginUsername} onPasswordChange={setLoginPassword} onSubmit={signIn} />;
   }
 
-  const historyPanelProps = { items: filteredHistory, total: history.length, query, selectedId: selectedHistoryId, onQueryChange: setQuery, onSelect: restoreRequest, onExport: () => setExportHistoryOpen(true), onClear: () => { void clearHistory(); }, onDelete: (id: string) => { void deleteHistory(id); } };
-  const savedPanelProps = { requests: savedRequests, collections, query: savedQuery, onQueryChange: setSavedQuery, selectedId: loadedSavedRequestId, onSelect: (id: string) => { void restoreSavedRequest(id); }, onDelete: (id: string) => { void deleteSaved(id); }, onMove: (id: string, collectionId: string | null) => { void moveSaved(id, collectionId); }, onReorderCollections: (orderedIds: string[]) => { void reorderCollections(orderedIds); }, onReorderRequests: (collectionId: string | null, orderedIds: string[]) => { void reorderRequests(collectionId, orderedIds); }, onRenameCollection: (id: string) => { void renameCollection(id); }, onDeleteCollection: (id: string) => { void deleteCollection(id); }, onAddCollection: () => { void addCollection(); } };
+  const historyPanelProps = { items: filteredHistory, total: history.length, query, selectedId: selectedHistoryId, onQueryChange: setQuery, onSelect: (item: HistoryItem) => confirmDiscardIfDirty(() => { void restoreRequest(item); }), onExport: () => setExportHistoryOpen(true), onClear: () => { void clearHistory(); }, onDelete: (id: string) => { void deleteHistory(id); } };
+  const savedPanelProps = { requests: savedRequests, collections, query: savedQuery, onQueryChange: setSavedQuery, selectedId: loadedSavedRequestId, onSelect: (id: string) => confirmDiscardIfDirty(() => { void restoreSavedRequest(id); }), onDuplicate: (id: string) => { void duplicateSaved(id); }, onDelete: (id: string) => { void deleteSaved(id); }, onMove: (id: string, collectionId: string | null) => { void moveSaved(id, collectionId); }, onReorderCollections: (orderedIds: string[]) => { void reorderCollections(orderedIds); }, onReorderRequests: (collectionId: string | null, orderedIds: string[]) => { void reorderRequests(collectionId, orderedIds); }, onRenameCollection: (id: string) => { void renameCollection(id); }, onDeleteCollection: (id: string) => { void deleteCollection(id); }, onAddCollection: () => { void addCollection(); }, onTransfer: () => setCollectionsTransferOpen(true) };
   const historyVisible = isWide ? historyRailOpen : historyDrawerOpen;
+
+  const allowedViews: PageView[] = userRole === 'admin' ? ['workbench', 'compare', 'webtoken'] : userFeatures;
+  const hasWorkbench = allowedViews.includes('workbench');
+  const hasCompare = allowedViews.includes('compare');
+  const hasWebToken = allowedViews.includes('webtoken');
 
   return (
     <div className="app-shell flex h-dvh flex-col overflow-hidden text-slate-100">
@@ -578,17 +625,31 @@ function App() {
         historyVisible={historyVisible}
         onToggleHistory={toggleHistory}
         pageView={pageView}
+        allowedViews={allowedViews}
         onPageViewChange={setPageView}
         displayName={displayName}
         isAdmin={userRole === 'admin'}
         accountMenuOpen={accountMenuOpen}
         onAccountMenuOpenChange={setAccountMenuOpen}
         onOpenUsers={() => setUsersDialogOpen(true)}
+        onOpenFeatureAccess={() => setFeatureAccessOpen(true)}
         onOpenAudit={() => setAuditDialogOpen(true)}
         onOpenChangePassword={() => setChangePasswordOpen(true)}
         onSignOut={() => void signOut()}
       />
 
+      {allowedViews.length === 0 ? (
+        <main className="grid flex-1 place-items-center p-6 text-center">
+          <div className="panel max-w-md p-6">
+            <h1 className="text-base font-semibold text-slate-100">No features enabled</h1>
+            <p className="mt-2 text-sm text-slate-400">
+              No features are enabled for your account. Contact an administrator to request access.
+            </p>
+          </div>
+        </main>
+      ) : (
+        <>
+          {hasWorkbench && (
       <div className={`min-h-0 flex-1 ${pageView === 'workbench' ? 'flex' : 'hidden'}`}>
         {isWide && historyRailOpen && (
           <aside id="history-rail" aria-label="Request history" className="sidebar flex w-[236px] shrink-0 flex-col">
@@ -721,21 +782,30 @@ function App() {
           </div>
         </main>
       </div>
+          )}
 
-      <div className={`min-h-0 flex-1 ${pageView === 'compare' ? 'flex' : 'hidden'}`}>
-        <CompareView incomingLeft={compareIncomingLeft} onConsumeIncomingLeft={() => setCompareIncomingLeft(null)} />
-      </div>
+      {hasCompare && (
+        <div className={`min-h-0 flex-1 ${pageView === 'compare' ? 'flex' : 'hidden'}`}>
+          <CompareView incomingLeft={compareIncomingLeft} onConsumeIncomingLeft={() => setCompareIncomingLeft(null)} />
+        </div>
+      )}
 
-      <div className={`min-h-0 flex-1 ${pageView === 'webtoken' ? 'flex' : 'hidden'}`}>
-        <WebTokenView />
-      </div>
+      {hasWebToken && (
+        <div className={`min-h-0 flex-1 ${pageView === 'webtoken' ? 'flex' : 'hidden'}`}>
+          <WebTokenView />
+        </div>
+      )}
+        </>
+      )}
 
       {usersDialogOpen && <UsersDialog currentUserId={currentUserId} onClose={() => setUsersDialogOpen(false)} />}
+      {featureAccessOpen && <FeatureAccessDialog currentUserId={currentUserId} onClose={() => setFeatureAccessOpen(false)} />}
       {auditDialogOpen && <AuditLogDialog onClose={() => setAuditDialogOpen(false)} />}
       {changePasswordOpen && <ChangePasswordDialog onClose={() => setChangePasswordOpen(false)} />}
       {exportHistoryOpen && <ExportHistoryModal count={history.length} onClose={() => setExportHistoryOpen(false)} />}
       {importCurlOpen && <ImportCurlModal onImport={handleImportCurl} onClose={() => setImportCurlOpen(false)} />}
       {environmentsOpen && <EnvironmentsDialog onChanged={() => void loadEnvironments()} onClose={() => setEnvironmentsOpen(false)} />}
+      {collectionsTransferOpen && <CollectionsTransferModal workspaceId={workspaceId} onImported={loadSavedData} onClose={() => setCollectionsTransferOpen(false)} />}
       <ConfirmModal
         open={confirmDialog !== null}
         title={confirmDialog?.title ?? ''}

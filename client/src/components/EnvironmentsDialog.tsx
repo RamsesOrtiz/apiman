@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
-import { LockKeyhole, Plus, Trash2, X } from 'lucide-react';
+import { Copy, LockKeyhole, Plus, Trash2, X } from 'lucide-react';
 import type { EnvironmentSummary, EnvironmentVariable } from '../types';
 import { ConfirmModal, ModalFrame } from './Modal';
 import { IconButton } from './ui';
@@ -140,6 +140,23 @@ export function EnvironmentsDialog({
     }
   }
 
+  async function duplicateEnvironment(env: EnvironmentSummary) {
+    setError(''); setStatus('');
+    try {
+      const res = await fetch(`/api/environments/${encodeURIComponent(env.id)}/duplicate`, {
+        method: 'POST',
+        headers: { 'X-Apiman-Client': 'local-ui' },
+      });
+      if (!res.ok) throw new Error('Could not duplicate environment.');
+      const created = (await res.json()) as EnvironmentSummary;
+      setStatus(`Duplicated "${env.name}" as "${created.name}". Secret values were cleared and must be re-entered.`);
+      await loadList(created.id);
+      onChanged();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not duplicate environment.');
+    }
+  }
+
   async function confirmDelete() {
     if (!pendingDelete || deleteBusy) return;
     const { id } = pendingDelete;
@@ -225,6 +242,15 @@ export function EnvironmentsDialog({
                   >
                     <span className="truncate font-medium">{env.name}</span>
                     {env.isActive === 1 && <span className="ml-1 shrink-0 rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] text-emerald-200">Active</span>}
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Duplicate environment ${env.name}`}
+                    title="Duplicate environment (secrets are cleared)"
+                    onClick={() => void duplicateEnvironment(env)}
+                    className="rounded p-1.5 text-slate-400 hover:bg-white/[0.08] hover:text-slate-100"
+                  >
+                    <Copy size={13} aria-hidden="true" />
                   </button>
                   <button
                     type="button"

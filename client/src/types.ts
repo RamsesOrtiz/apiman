@@ -3,7 +3,16 @@ export type RequestTab = 'Params' | 'Auth' | 'Headers' | 'Body';
 export type ResponseTab = 'Body' | 'Headers';
 export type WorkView = 'Request' | 'Response';
 export type PageView = 'workbench' | 'compare' | 'webtoken';
+export type FeatureKey = PageView;
 export type RailTab = 'History' | 'Saved';
+
+export interface FeatureDescriptor {
+  key: FeatureKey;
+  label: string;
+  description: string;
+  defaultEnabled: boolean;
+  enforcement: 'server+ui' | 'ui';
+}
 
 export type ProxyAuthConfig =
   | { type: 'none' }
@@ -80,4 +89,5 @@ export interface AdminUser {
   displayName: string;
   role: 'admin' | 'user';
   isActive: number;
+  features?: FeatureKey[];
 }

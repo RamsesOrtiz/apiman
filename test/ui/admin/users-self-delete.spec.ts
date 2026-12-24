@@ -1,7 +1,8 @@
 import { expect, test } from '@playwright/test';
-import { createUser, openAccountMenu, openLogin, signIn } from '../support';
+import { createUser, getWorkerAdmin, openAccountMenu, openLogin, signIn } from '../support';
 
 test('should-block-admin-self-delete-and-keep-users-dialog-open-on-nested-escape', async ({ page }, testInfo) => {
+  const workerAdmin = await getWorkerAdmin(page);
   const other = await createUser(page, testInfo);
   await openLogin(page);
   await signIn(page);
@@ -12,7 +13,7 @@ test('should-block-admin-self-delete-and-keep-users-dialog-open-on-nested-escape
   await expect(usersDialog).toBeVisible();
 
   // Signed-in admin row has 'You' badge and all self-management buttons are blocked.
-  const selfRow = usersDialog.locator('li', { hasText: '@uiadmin' });
+  const selfRow = usersDialog.locator('li').filter({ hasText: new RegExp(`@${workerAdmin.username}(?:You|\\s|$)`) }).first();
   await expect(selfRow.getByText('You', { exact: true })).toBeVisible();
   for (const label of ['Disable', 'Reset password', 'Make user', 'Delete']) {
     const btn = selfRow.getByRole('button', { name: new RegExp(label, 'i') });

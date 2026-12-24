@@ -51,6 +51,7 @@ const reportFolder = scope === 'api'
 export default defineConfig({
   testDir: './test',
   fullyParallel: false,
+  workers: 1,
   outputDir: './test-results/api/artifacts',
   preserveOutput: 'failures-only',
   reporter: [
@@ -94,7 +95,6 @@ export default defineConfig({
       testDir: './test/ui',
       testMatch: '**/*.spec.ts',
       outputDir: './test-results/ui/artifacts',
-      workers: 1,
       use: { baseURL: 'http://127.0.0.1:5173', browserName: 'chromium', screenshot: 'only-on-failure' },
       webServer: [
         {

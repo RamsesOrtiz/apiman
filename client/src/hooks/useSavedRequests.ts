@@ -39,6 +39,18 @@ export function useSavedRequests(onError: (message: string) => void) {
     await loadSavedData();
   }, [loadSavedData, onError]);
 
+  const duplicateSaved = useCallback(async (id: string) => {
+    const result = await fetch(`/api/requests/${encodeURIComponent(id)}/duplicate`, {
+      method: 'POST',
+      headers: UI_HEADERS,
+    });
+    if (!result.ok) {
+      onError('Could not duplicate this saved request.');
+      return;
+    }
+    await loadSavedData();
+  }, [loadSavedData, onError]);
+
   const reorderCollections = useCallback(async (orderedIds: string[]) => {
     if (!workspaceId) return;
     const previous = collections;
@@ -95,6 +107,7 @@ export function useSavedRequests(onError: (message: string) => void) {
     setSavedQuery,
     loadSavedData,
     moveSaved,
+    duplicateSaved,
     reorderCollections,
     reorderRequests,
   };

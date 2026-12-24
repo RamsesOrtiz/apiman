@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import CodeMirror from '@uiw/react-codemirror';
+import { useEffect, useRef, useState } from 'react';
+import CodeMirror, { type ReactCodeMirrorRef } from '@uiw/react-codemirror';
 import { json } from '@codemirror/lang-json';
 import {
   Braces,
@@ -9,13 +9,17 @@ import {
   FileText,
   GitCompareArrows,
   Pencil,
+  Replace,
+  Search,
   Trash2,
 } from 'lucide-react';
 import { canonicalizeJson, computeLineDiff, type DiffLine, type DiffResult } from '../utils/diff';
+import { editorSearchExtension, openEditorSearch } from '../utils/editorSearch';
+import { isMac } from '../utils/http';
 
 type CompareMode = 'json' | 'txt';
-const JSON_EXTENSIONS = [json()];
-const EMPTY_EXTENSIONS: [] = [];
+const JSON_EXTENSIONS = [json(), editorSearchExtension];
+const EMPTY_EXTENSIONS = [editorSearchExtension];
 
 function DiffColumn({ title, lines }: { title: string; lines: DiffLine[] }) {
   return (
@@ -71,6 +75,8 @@ export function CompareView({
   incomingLeft: string | null;
   onConsumeIncomingLeft: () => void;
 }) {
+  const leftEditorRef = useRef<ReactCodeMirrorRef | null>(null);
+  const rightEditorRef = useRef<ReactCodeMirrorRef | null>(null);
   const [mode, setMode] = useState<CompareMode>('json');
   const [sortKeys, setSortKeys] = useState(true);
   const [leftText, setLeftText] = useState('');
@@ -223,11 +229,18 @@ export function CompareView({
             const label = side === 'left' ? 'Reference (Left)' : 'Compared (Right)';
             const value = side === 'left' ? leftText : rightText;
             const onChange = side === 'left' ? setLeftText : setRightText;
+            const editorRef = side === 'left' ? leftEditorRef : rightEditorRef;
             return (
               <section key={side} aria-label={label} className="panel flex min-h-[260px] flex-col overflow-hidden">
                 <div className="panel-heading flex h-10 shrink-0 items-center justify-between gap-2 px-3">
                   <h2 className="text-xs font-semibold uppercase tracking-wide text-slate-300">{label}</h2>
                   <div className="flex items-center gap-1">
+                    <button type="button" className="ghost-button !min-h-[26px] !px-2 !text-xs" disabled={!value} aria-label={`Find in ${label}`} title={`Find (${isMac ? '⌘F' : 'Ctrl+F'})`} onClick={() => openEditorSearch(editorRef, false)}>
+                      <Search size={13} aria-hidden="true" /> <span className="hidden sm:inline">Find</span>
+                    </button>
+                    <button type="button" className="ghost-button !min-h-[26px] !px-2 !text-xs" disabled={!value} aria-label={`Replace in ${label}`} title={`Replace (${isMac ? '⌘H' : 'Ctrl+H'})`} onClick={() => openEditorSearch(editorRef, true)}>
+                      <Replace size={13} aria-hidden="true" /> <span className="hidden sm:inline">Replace</span>
+                    </button>
                     <button type="button" className="ghost-button !min-h-[26px] !px-2 !text-xs" onClick={() => void pasteSide(side)}>
                       <ClipboardPaste size={13} aria-hidden="true" /> Paste
                     </button>
@@ -242,6 +255,7 @@ export function CompareView({
                 </div>
                 <div className="min-h-[180px] flex-1">
                   <CodeMirror
+                    ref={editorRef}
                     value={value}
                     onChange={(next) => { onChange(next); if (diff) setDiff(null); }}
                     extensions={extensions}

@@ -1,14 +1,16 @@
-import type { Ref } from 'react';
+import { useMemo, useState, type RefObject } from 'react';
 import CodeMirror, { type ReactCodeMirrorRef } from '@uiw/react-codemirror';
 import { json } from '@codemirror/lang-json';
-import { AlignLeft, Braces, ListFilter, LockKeyhole, Plus, Rows3 } from 'lucide-react';
+import { AlignLeft, Braces, ListFilter, LockKeyhole, Plus, Replace, Rows3, Search, WrapText } from 'lucide-react';
 import type { KeyValueRow, ProxyAuthConfig, RequestTab, WorkView } from '../types';
+import { editorSearchExtension, lineWrappingExtension, openEditorSearch } from '../utils/editorSearch';
 import { isMac } from '../utils/http';
 import { templateVarExtension } from '../utils/templateHighlight';
 import { AuthEditor } from './AuthEditor';
 import { KeyValueEditor, TabList } from './ui';
 
-const bodyExtensions = [json(), templateVarExtension];
+const BASE_BODY_EXTENSIONS = [json(), templateVarExtension, editorSearchExtension];
+const WRAPPED_BODY_EXTENSIONS = [json(), templateVarExtension, editorSearchExtension, lineWrappingExtension];
 const CLEAR_LABELS: Record<RequestTab, string> = { Params: 'parameters', Auth: 'auth', Headers: 'headers', Body: 'body' };
 
 /** Request options panel: Params, Auth, Headers, and the JSON body editor. */
@@ -46,11 +48,16 @@ export function RequestEditorPane({
   onAuthChange: (next: ProxyAuthConfig) => void;
   requestBody: string;
   bodyFormatError: string;
-  bodyEditorRef: Ref<ReactCodeMirrorRef>;
+  bodyEditorRef: RefObject<ReactCodeMirrorRef | null>;
   onBodyChange: (value: string) => void;
   onBeautify: () => void;
   onClearTab: (tab: RequestTab) => void;
 }) {
+  const [wrapLines, setWrapLines] = useState(false);
+  const bodyExtensions = useMemo(
+    () => (wrapLines ? WRAPPED_BODY_EXTENSIONS : BASE_BODY_EXTENSIONS),
+    [wrapLines],
+  );
   const enabledParamCount = params.filter((row) => row.enabled && row.key.trim()).length;
   const enabledHeaderCount = headers.filter((row) => row.enabled && row.key.trim()).length;
   const footerText = requestTab === 'Body'
@@ -86,10 +93,19 @@ export function RequestEditorPane({
           <AuthEditor auth={auth} decryptError={authDecryptError} onChange={onAuthChange} />
         ) : requestTab === 'Body' ? (
           <>
-            <div className="editor-toolbar gap-3">
+            <div className="editor-toolbar gap-2">
               <span><Braces size={14} aria-hidden="true" /> JSON</span>
-              <div className="flex min-w-0 items-center gap-2">
+              <div className="flex min-w-0 items-center gap-1">
                 <span role="status" className="min-w-0 truncate text-amber-200" title={bodyFormatError}>{requestBody.trim() ? bodyFormatError : ''}</span>
+                <button type="button" className="ghost-button !min-h-[26px] !px-2 !text-xs" onClick={() => openEditorSearch(bodyEditorRef, false)} disabled={!requestBody.length} aria-label="Find in request body" aria-keyshortcuts="Control+F Meta+F" title={`Find (${isMac ? '⌘F' : 'Ctrl+F'})`}>
+                  <Search size={13} aria-hidden="true" /> <span className="hidden sm:inline">Find</span>
+                </button>
+                <button type="button" className="ghost-button !min-h-[26px] !px-2 !text-xs" onClick={() => openEditorSearch(bodyEditorRef, true)} disabled={!requestBody.length} aria-label="Replace in request body" aria-keyshortcuts="Control+H Meta+H" title={`Replace (${isMac ? '⌘H' : 'Ctrl+H'})`}>
+                  <Replace size={13} aria-hidden="true" /> <span className="hidden sm:inline">Replace</span>
+                </button>
+                <button type="button" className={`ghost-button !min-h-[26px] !px-2 !text-xs ${wrapLines ? 'bg-white/10 text-white' : ''}`} aria-pressed={wrapLines} onClick={() => setWrapLines((current) => !current)} title="Toggle line wrapping">
+                  <WrapText size={13} aria-hidden="true" /> <span className="hidden sm:inline">Wrap</span>
+                </button>
                 <button type="button" className="ghost-button !min-h-[26px] !px-2 !text-xs" onClick={onBeautify} disabled={!requestBody.trim()} aria-keyshortcuts="Shift+Alt+F" title={`Format the JSON body (${isMac ? '⇧⌥F' : 'Shift+Alt+F'})`}>
                   <AlignLeft size={14} aria-hidden="true" /> Format
                 </button>

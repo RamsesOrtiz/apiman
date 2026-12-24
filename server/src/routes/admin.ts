@@ -3,6 +3,14 @@ import type { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { createWorkspace, getUserById, writeAudit } from '../auth.js';
 import { db } from '../db.js';
+import {
+  DEFAULT_FEATURE_KEYS,
+  FEATURE_CATALOG,
+  getUserFeatures,
+  isFeatureKey,
+  replaceUserFeatures,
+  type FeatureKey,
+} from '../features.js';
 import { hashPassword } from '../passwords.js';
 import { apiError, isPlainObject, isValidName, parseBody } from './shared.js';
 
@@ -69,15 +77,24 @@ export function registerAdminRoutes(api: Hono<{ Variables: { userId: string } }>
     return c.json({ items, page, limit, total, totalPages });
   });
 
-  api.get('/admin/users', (c) =>
-    c.json(
-      db
-        .prepare(
-          'SELECT id, username, display_name AS displayName, role, is_active AS isActive, created_at AS createdAt, updated_at AS updatedAt FROM users ORDER BY username COLLATE NOCASE',
-        )
-        .all(),
-    ),
-  );
+  api.get('/admin/features', (c) => c.json(FEATURE_CATALOG));
+
+  api.get('/admin/users', (c) => {
+    const rows = db
+      .prepare(
+        'SELECT id, username, display_name AS displayName, role, is_active AS isActive, created_at AS createdAt, updated_at AS updatedAt FROM users ORDER BY username COLLATE NOCASE',
+      )
+      .all() as Array<{
+      id: string;
+      username: string;
+      displayName: string;
+      role: 'admin' | 'user';
+      isActive: number;
+      createdAt: string;
+      updatedAt: string;
+    }>;
+    return c.json(rows.map((user) => ({ ...user, features: getUserFeatures(user.id, user.role) })));
+  });
 
   api.post('/admin/users', bodyLimit({ maxSize: 16 * 1024 }), async (c) => {
     const body = await parseBody(c);
@@ -96,6 +113,13 @@ export function registerAdminRoutes(api: Hono<{ Variables: { userId: string } }>
     }
     const username = (body.username as string).trim();
     const displayName = (body.displayName as string).trim();
+    let initialFeatures: FeatureKey[] = [...DEFAULT_FEATURE_KEYS];
+    if (body.features !== undefined) {
+      if (!Array.isArray(body.features) || !body.features.every(isFeatureKey)) {
+        return apiError(c, 'Invalid feature key list.');
+      }
+      initialFeatures = [...new Set(body.features)];
+    }
     if (db.prepare('SELECT 1 FROM users WHERE username=? COLLATE NOCASE').get(username)) {
       return apiError(c, 'Username already exists.', 409);
     }
@@ -108,12 +132,54 @@ export function registerAdminRoutes(api: Hono<{ Variables: { userId: string } }>
           'INSERT INTO users(id, username, display_name, password_hash, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
         ).run(id, username, displayName, passwordHash, body.role, now, now);
         createWorkspace(id);
+        replaceUserFeatures(id, body.role === 'admin' ? [...DEFAULT_FEATURE_KEYS] : initialFeatures, c.get('userId'));
         writeAudit('user.created', c.get('userId'), id, { role: body.role });
       }).immediate();
     } catch {
       return apiError(c, 'Could not create user.', 409);
     }
-    return c.json({ id, username, displayName, role: body.role, isActive: 1, createdAt: now, updatedAt: now }, 201);
+    return c.json(
+      { id, username, displayName, role: body.role, isActive: 1, features: getUserFeatures(id, body.role as 'admin' | 'user'), createdAt: now, updatedAt: now },
+      201,
+    );
+  });
+
+  api.put('/admin/users/:id/features', bodyLimit({ maxSize: 16 * 1024 }), async (c) => {
+    const targetId = c.req.param('id');
+    const actorId = c.get('userId');
+    const target = getUserById(targetId);
+    if (!target) return apiError(c, 'User not found.', 404);
+    if (actorId === targetId) {
+      return apiError(c, 'You cannot modify your own feature access.', 409);
+    }
+    if (target.role === 'admin') {
+      return apiError(c, 'Administrators always retain access to all features.', 409);
+    }
+    const body = await parseBody(c);
+    if (!isPlainObject(body) || !Array.isArray(body.features) || !body.features.every(isFeatureKey)) {
+      return apiError(c, 'features must be an array of valid feature keys.');
+    }
+    const uniqueKeys = [...new Set(body.features)];
+    if (uniqueKeys.length !== body.features.length) {
+      return apiError(c, 'features must not contain duplicate keys.');
+    }
+    const result = db.transaction(() => {
+      const diff = replaceUserFeatures(targetId, uniqueKeys, actorId);
+      if (diff.revoked.length > 0) {
+        db.prepare('UPDATE users SET auth_version=auth_version+1, updated_at=? WHERE id=?').run(
+          new Date().toISOString(),
+          targetId,
+        );
+        db.prepare('DELETE FROM sessions WHERE user_id=?').run(targetId);
+      }
+      writeAudit('user.features_updated', actorId, targetId, {
+        granted: diff.granted,
+        revoked: diff.revoked,
+      });
+      return diff;
+    }).immediate();
+
+    return c.json({ ok: true, features: getUserFeatures(targetId, target.role), ...result });
   });
 
   api.patch('/admin/users/:id', bodyLimit({ maxSize: 16 * 1024 }), async (c) => {

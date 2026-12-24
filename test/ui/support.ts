@@ -1,13 +1,45 @@
-import { expect, type Page, type TestInfo } from '@playwright/test';
+import { expect, test, type Page, type TestInfo } from '@playwright/test';
 
 export const ADMIN = { username: 'uiadmin', password: 'ui-admin-password-123', name: 'uiadmin' };
 export const USER_PASSWORD = 'regular-user-password-123';
+const UI_API_HEADERS = { Origin: 'http://127.0.0.1:5173', 'X-Apiman-Client': 'local-ui' };
+const createdWorkerAdmins = new Set<number>();
 
-export async function signIn(page: Page, username = ADMIN.username, password = ADMIN.password) {
-  await page.getByRole('textbox', { name: 'Username' }).fill(username);
-  await page.getByRole('textbox', { name: 'Password' }).fill(password);
+/** Returns an isolated admin account for the current Playwright worker slot (`uiadmin` on worker 0, `uiadmin-w<N>` on workers 1+). */
+export async function getWorkerAdmin(page: Page): Promise<{ username: string; password: string; name: string }> {
+  const index = test.info().parallelIndex;
+  if (index === 0) return ADMIN;
+
+  const username = `${ADMIN.username}-w${index}`;
+  const password = ADMIN.password;
+  if (!createdWorkerAdmins.has(index)) {
+    const login = await page.request.post('/api/auth/session', {
+      headers: UI_API_HEADERS,
+      data: { username: ADMIN.username, password: ADMIN.password },
+    });
+    expect(login.ok()).toBeTruthy();
+    const created = await page.request.post('/api/admin/users', {
+      headers: UI_API_HEADERS,
+      data: { username, displayName: username, password, role: 'admin' },
+    });
+    if (created.status() !== 201 && created.status() !== 409) {
+      expect(created.status()).toBe(201);
+    }
+    await page.request.post('/api/auth/logout', { headers: UI_API_HEADERS });
+    await page.context().clearCookies();
+    createdWorkerAdmins.add(index);
+  }
+  return { username, password, name: username };
+}
+
+export async function signIn(page: Page, username?: string, password?: string) {
+  const account = username !== undefined && password !== undefined
+    ? { username, password }
+    : await getWorkerAdmin(page);
+  await page.getByRole('textbox', { name: 'Username' }).fill(account.username);
+  await page.getByRole('textbox', { name: 'Password' }).fill(account.password);
   await page.getByRole('button', { name: 'Sign in' }).click();
-  await expect(page.getByRole('button', { name: new RegExp(username, 'i') })).toBeVisible();
+  await expect(page.getByRole('button', { name: new RegExp(account.username, 'i') })).toBeVisible();
 }
 
 export async function createUser(page: Page, testInfo: TestInfo, opts: { disabled?: boolean } = {}) {
@@ -42,6 +74,5 @@ export async function openLogin(page: Page) {
 }
 
 export async function openAccountMenu(page: Page) {
-  const button = page.getByRole('button', { name: /uiadmin|ui regular/i }).first();
-  await button.click();
+  await page.getByRole('button', { name: /Account menu for/i }).click();
 }

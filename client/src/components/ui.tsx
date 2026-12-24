@@ -148,7 +148,7 @@ export function KeyValueEditor({
         {rows.map((row, index) => {
           const name = `${noun} ${index + 1}`;
           return (
-            <li key={row.id} className={`kv-grid kv-row px-3${row.enabled ? '' : 'kv-disabled'}`}>
+            <li key={row.id} className={`kv-grid kv-row px-3${row.enabled ? '' : ' kv-disabled'}`}>
               <input
                 type="checkbox"
                 checked={row.enabled}

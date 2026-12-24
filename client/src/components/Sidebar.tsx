@@ -3,6 +3,7 @@ import {
   ArrowDown,
   ArrowUp,
   Clock3,
+  Copy,
   Download,
   GripVertical,
   Plus,
@@ -34,6 +35,7 @@ export function SavedPanel({
   onQueryChange,
   selectedId,
   onSelect,
+  onDuplicate,
   onDelete,
   onMove,
   onReorderCollections,
@@ -41,6 +43,7 @@ export function SavedPanel({
   onRenameCollection,
   onDeleteCollection,
   onAddCollection,
+  onTransfer,
   onClose,
 }: {
   requests: SavedSummary[];
@@ -49,6 +52,7 @@ export function SavedPanel({
   onQueryChange: (value: string) => void;
   selectedId: string | null;
   onSelect: (id: string) => void;
+  onDuplicate: (id: string) => void;
   onDelete: (id: string) => void;
   onMove: (id: string, collectionId: string | null) => void;
   onReorderCollections: (orderedIds: string[]) => void;
@@ -56,6 +60,7 @@ export function SavedPanel({
   onRenameCollection: (id: string) => void;
   onDeleteCollection: (id: string) => void;
   onAddCollection: () => void;
+  onTransfer: () => void;
   onClose?: () => void;
 }) {
   const [dragState, setDragState] = useState<{ kind: 'collection' | 'request'; id: string; collectionId: string | null } | null>(null);
@@ -125,6 +130,7 @@ export function SavedPanel({
       <div className="flex h-12 shrink-0 items-center justify-between gap-2 pl-4 pr-2">
         <h2 className="text-sm font-semibold text-slate-200">Saved {requests.length > 0 && <span className="font-normal text-slate-400">({requests.length})</span>}</h2>
         <div className="flex items-center gap-1">
+          <IconButton label="Export or import collections" onClick={onTransfer}><Download size={16} /></IconButton>
           <IconButton label="Add collection" onClick={onAddCollection}><Plus size={16} /></IconButton>
           {onClose && <IconButton label="Close request sidebar" onClick={onClose}><X size={16} /></IconButton>}
         </div>
@@ -255,6 +261,15 @@ export function SavedPanel({
                             className="rounded p-1 text-slate-400 hover:bg-white/[0.08] hover:text-slate-100 disabled:opacity-30"
                           >
                             <ArrowDown size={13} aria-hidden="true" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onDuplicate(item.id)}
+                            aria-label={`Duplicate saved request ${item.name}`}
+                            title="Duplicate request"
+                            className="rounded p-1 text-slate-400 hover:bg-white/[0.08] hover:text-slate-100"
+                          >
+                            <Copy size={13} aria-hidden="true" />
                           </button>
                           <button type="button" onClick={() => onDelete(item.id)} aria-label={`Delete saved request ${item.name}`} className="rounded p-1 text-slate-400 hover:bg-rose-400/10 hover:text-rose-200"><Trash2 size={14} aria-hidden="true" /></button>
                         </div>
