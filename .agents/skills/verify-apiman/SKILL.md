@@ -2,20 +2,30 @@
 name: verify-apiman
 description: >-
   Standard verification runbook for apiman. Use after making code changes to
-  typecheck, build, and smoke-test the client and server.
+  run isolated Playwright API and UI suites and pre-commit safety checks.
 ---
 
 # Verify apiman
 
-Run these checks from the repository root (`apiman/`) after editing code in `client/` or `server/`.
+Run these checks from the repository root (`apiman/`) after editing code in `client/`, `server/`, or `test/`.
 
 ## Steps
 
-1. **Run Playwright API smoke tests (when `server/` or auth/proxy behavior changed):**
+1. **Backend / server changes (`server/`):**
    ```bash
-   npx playwright test test/backend/api-smoke.spec.ts
+   npm run test:api -- --workers=3
    ```
-   This runs [api-smoke.spec.ts](../../test/backend/api-smoke.spec.ts) against an isolated test server on port `3097`.
-2. **Manual smoke-test (when needed):**
-   - Start the server (`npm run dev:server`) and verify `GET http://127.0.0.1:3001/api/health` returns `{"ok":true}`.
-   - If any temporary files (e.g., stdout/stderr logs) are needed during diagnosis, write them only inside `tmp/` and delete them in a `finally` block immediately after the check.
+   Builds `server/` and runs all isolated API specs under `test/backend/` against a temporary SQLite DB (`tmp/playwright/`). Dedicated-port specs allocate ephemeral ports automatically.
+2. **Frontend / UI test changes (`client/` or `test/ui/`):**
+   ```bash
+   npm run test:ui -- --workers=3
+   ```
+   Runs all Playwright POM specs under `test/ui/` using isolated per-worker admin accounts (`uiadmin` / `uiadmin-w<N>`) and cleans up temp DBs automatically.
+3. **Staged-file safety check (before committing):**
+   ```bash
+   npm run security:precommit
+   ```
+4. **Manual checks (do not run routinely per `AGENTS.md`):**
+   - Remind the owner to run `npm run typecheck` and `npm run build` locally before merging PRs.
+   - Do not stop pre-existing dev servers on ports `3001`/`5173`.
+   - Put any temporary diagnostic files strictly inside `tmp/` and delete them immediately afterward.

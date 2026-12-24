@@ -4,6 +4,7 @@
 
 ## Project Context and Resuming Work
 
+- **Read the architecture map first:** Before planning or changing the project, read [`ARCHITECTURE.md`](ARCHITECTURE.md) alongside [`plans/PROGRESS.md`](plans/PROGRESS.md) to orient from the tracked file/module map without scanning the entire repository. Follow the `architecture-map` skill (`.agents/skills/architecture-map/SKILL.md`) to keep `ARCHITECTURE.md` updated whenever files are added, removed, renamed, or structure changes. Never include git-ignored files in `ARCHITECTURE.md`.
 - **Resume from the project progress file:** Before planning or changing the project, read [`plans/PROGRESS.md`](plans/PROGRESS.md), then read the linked plan or source files relevant to the task. Treat it as the durable handoff context for previous progress and current direction.
 - **Continue from recorded state:** Preserve completed work and decisions. Do not restart from the original scaffold assumptions when the progress file or plans document newer findings. If the requested task changes scope, record that change in the progress file.
 - **Update context after every project change:** Before finishing a task that changes project code, tests, documentation, configuration, or plans, update `plans/PROGRESS.md` with the date, new current phase, concise outcome, important decisions, verification performed (or why it was not run), and the next concrete step. Update the linked plan's status/checklist when relevant. Do not mark unverified work complete.
@@ -47,13 +48,17 @@ Follow the phase order in the SQLite plan (Phase 0 → 5) and its definition of 
 ## Skills
 
 Workspace skills live in `.agents/skills/`:
+- `architecture-map` — Generating and maintaining `ARCHITECTURE.md` from tracked files (excluding ignored files).
 - `proxy-endpoint` — Building/extending Hono proxy endpoints in `server/src/`.
 - `request-ui` — Building/updating the React, Tailwind CSS, and CodeMirror 6 UI in `client/src/`.
+- `research-explorer` — Token-efficient symbol/line lookup after orienting from `ARCHITECTURE.md`.
 - `verify-apiman` — Verification workflow (Playwright API smoke tests for backend/server changes).
 - `security-gate` — Security audit and blocking gate for secrets, SSRF, XSS, and dependencies.
 - `git-github` — Safe Git branching, conventional commits, pre-commit safety checks, and GitHub CLI (`gh`) workflows.
 - `clean-progress` — Refining and deduplicating `plans/PROGRESS.md` after updates.
 - `head-of-product` — Exploring, evaluating, prioritizing, and writing improvement plans under `plans/` (plans only, no code changes).
+
+Reusable subagent prompt definitions live under `.agents/agents/` (`apiman-backend.md`, `apiman-frontend.md`, `apiman-security-reviewer.md`, `apiman-test-runner.md`, `apiman-tester.md`, `apiman-researcher.md`). Register them with `define_subagent` only when parallel or isolated execution is helpful (invoke `apiman-researcher` with `Model: 'flash'`); otherwise prefer workspace skills directly.
 
 ## Verification
 

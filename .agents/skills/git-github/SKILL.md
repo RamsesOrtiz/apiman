@@ -20,15 +20,15 @@ Follow these rules for all Git and GitHub operations in `apiman` to keep the rep
    - `.gemini/*` (except `.gemini/settings.json`)
    - `node_modules/`, `dist/`, `test-results/`, `playwright-report/`
 3. **Run Verification & Security Gate before committing:**
+   If `server/src/`, auth, or proxy security code changed, run:
    ```bash
-   npm run typecheck
-   npm run build
+   npm run test:api -- --workers=3
    ```
-   If `server/src/`, auth, or proxy security code changed, also run:
+   If `client/src/` or `test/ui/` changed, run:
    ```bash
-   npx playwright test test/backend/api-smoke.spec.ts
+   npm run test:ui -- --workers=3
    ```
-   Ensure all checks in [security-gate](../security-gate/SKILL.md) pass.
+   Run `npm run security:precommit`, ensure all checks in [security-gate](../security-gate/SKILL.md) pass, and remind the owner to run `npm run typecheck` and `npm run build` locally.
 
 ## 2. Branching & Commit Conventions
 
@@ -71,10 +71,11 @@ If `gh` is not installed, ask the user to install GitHub CLI (`https://cli.githu
   - ...
 
   ## Verification
-  - [x] npm run typecheck
-  - [x] npm run build
-  - [x] npx playwright test test/backend/api-smoke.spec.ts
-  - [x] security-gate"
+  - [x] npm run security:precommit
+  - [x] npm run test:api -- --workers=3
+  - [x] npm run test:ui -- --workers=3
+  - [ ] npm run typecheck (owner check)
+  - [ ] npm run build (owner check)"
   ```
 - **Check PRs, CI runs, and issues:**
   - `gh pr status` / `gh pr view` / `gh pr checks`

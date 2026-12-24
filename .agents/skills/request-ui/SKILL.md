@@ -14,8 +14,8 @@ Use this skill when working on `client/src/` to build or refine the `apiman` web
 
 1. **Layout Structure:**
    - Request bar: Method selector (`GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `HEAD`, `OPTIONS`), URL input, and **Send** button (with loading state).
-   - Request pane: Tabs for **Params** (key-value rows), **Headers** (key-value rows), and **Body** (CodeMirror 6 JSON editor).
-   - Response pane: Metadata bar showing **Status** (color-coded badge: 2xx green, 4xx amber, 5xx red), **Time** (`ms`), and **Size** (`B` / `KB`), plus tabs for **Body** (formatted JSON via CodeMirror read-only) and **Headers**.
+   - Request pane: Tabs for **Params** (key-value rows), **Auth** (structured `none`/`bearer`/`basic`/`api-key`), **Headers** (key-value rows), and **Body** (CodeMirror 6 JSON editor with Find/Replace and Wrap).
+   - Response pane: Metadata bar showing **Status** (color-coded badge: 2xx green, 4xx amber, 5xx red), **Time** (`ms`), and **Size** (`B` / `KB`), plus tabs for **Body** (read-only CodeMirror via `editorSearchExtension` + `.cm-readonly` for Find, Wrap, Raw/Pretty, Compare, Download, Copy) and **Headers**.
 2. **Proxy Integration:** Send requests to `/api/execute` (proxied by Vite to `http://localhost:3001`), never directly to the target URL from the browser.
 3. **CodeMirror Usage:** Use `@uiw/react-codemirror` with `@codemirror/lang-json` and a dark theme matching the `bg-slate-950` UI. Pretty-print valid JSON responses with `JSON.stringify(parsed, null, 2)` when possible, falling back to raw text.
 4. **State, Action Buttons & UX:**
@@ -28,9 +28,9 @@ Use this skill when working on `client/src/` to build or refine the `apiman` web
    - Treat `client/src/App.tsx` strictly as the top-level orchestrator (app state, keyboard shortcuts, layout, header navigation, and modal wiring).
    - Never inline large new views, dialogs, or utility functions into `App.tsx`. Put them in focused modules:
      - Shared frontend types → `client/src/types.ts`
-     - Pure helpers/parsers/formatters → `client/src/utils/` (e.g., `http.ts`, `diff.ts`, `jwt.ts`)
+     - Pure helpers/parsers/formatters → `client/src/utils/` (e.g., `http.ts`, `diff.ts`, `jwt.ts`, `curl.ts`, `editorSearch.ts`, `templateHighlight.ts`)
      - Reusable UI primitives → `client/src/components/ui.tsx` or `client/src/components/Modal.tsx`
-     - Feature views, panes, and dialogs → `client/src/components/` (e.g., `Sidebar.tsx`, `ResponsePane.tsx`, `CompareView.tsx`, `WebTokenView.tsx`, `UsersDialog.tsx`, `AuditLogDialog.tsx`, `ChangePasswordDialog.tsx`, `ExportHistoryModal.tsx`)
+     - Feature views, panes, and dialogs → `client/src/components/` (e.g., `Sidebar.tsx`, `ResponsePane.tsx`, `RunnerView.tsx`, `CompareView.tsx`, `WebTokenView.tsx`, `UsersDialog.tsx`, `FeatureAccessDialog.tsx`, `EnvironmentsDialog.tsx`, `CollectionsTransferModal.tsx`, `AuditLogDialog.tsx`, `ChangePasswordDialog.tsx`, `ExportHistoryModal.tsx`)
 
 ## Verification
 

@@ -2,7 +2,7 @@ export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'HEAD' | 
 export type RequestTab = 'Params' | 'Auth' | 'Headers' | 'Body';
 export type ResponseTab = 'Body' | 'Headers';
 export type WorkView = 'Request' | 'Response';
-export type PageView = 'workbench' | 'compare' | 'webtoken' | 'runner';
+export type PageView = 'workbench' | 'compare' | 'webtoken' | 'runner' | 'mocks';
 export type FeatureKey = PageView;
 export type RailTab = 'History' | 'Saved';
 
@@ -90,4 +90,20 @@ export interface AdminUser {
   role: 'admin' | 'user';
   isActive: number;
   features?: FeatureKey[];
+}
+
+export interface MockEndpoint {
+  id: string;
+  name: string;
+  method: HttpMethod;
+  statusCode: number;
+  headers: KeyValueRow[];
+  body: string;
+  delayMs: number;
+  isActive: boolean;
+  hitCount: number;
+  lastCalledAt: string | null;
+  path: string;
+  createdAt: string;
+  updatedAt: string;
 }

@@ -2,7 +2,7 @@ import type { MiddlewareHandler } from 'hono';
 import { getUserById } from './auth.js';
 import { db } from './db.js';
 
-export const FEATURE_KEYS = ['workbench', 'compare', 'webtoken', 'runner'] as const;
+export const FEATURE_KEYS = ['workbench', 'compare', 'webtoken', 'runner', 'mocks'] as const;
 export type FeatureKey = (typeof FEATURE_KEYS)[number];
 
 export interface FeatureDescriptor {
@@ -39,6 +39,13 @@ export const FEATURE_CATALOG: readonly FeatureDescriptor[] = [
     key: 'runner',
     label: 'Runner',
     description: 'Run multiple saved collections/requests sequentially with environment validation and JSON export.',
+    defaultEnabled: true,
+    enforcement: 'server+ui',
+  },
+  {
+    key: 'mocks',
+    label: 'API Mock',
+    description: 'Create and serve local mock HTTP endpoints under /api/mock/<user>/<method>/<name>.',
     defaultEnabled: true,
     enforcement: 'server+ui',
   },

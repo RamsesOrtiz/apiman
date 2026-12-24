@@ -70,3 +70,21 @@ export function runnerMaxRequests(): number {
   const value = Math.floor(Number.isFinite(parsed) ? parsed : 10);
   return Math.min(100, Math.max(1, value));
 }
+
+export function mocksLimitPerUser(): number {
+  const parsed = Number(process.env.APIMAN_MOCKS_MAX_PER_USER);
+  const value = Math.floor(Number.isFinite(parsed) ? parsed : 5);
+  return Math.min(100, Math.max(1, value));
+}
+
+export function mockRateLimitMax(): number {
+  const parsed = Number(process.env.APIMAN_MOCK_RATE_LIMIT_MAX);
+  const value = Math.floor(Number.isFinite(parsed) ? parsed : 60);
+  return Math.min(10_000, Math.max(1, value));
+}
+
+export function mockRateLimitWindowMs(): number {
+  const parsed = Number(process.env.APIMAN_MOCK_RATE_LIMIT_WINDOW_MS);
+  const value = Math.floor(Number.isFinite(parsed) ? parsed : 60_000);
+  return Math.min(3_600_000, Math.max(1000, value));
+}

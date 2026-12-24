@@ -29,6 +29,7 @@ import { db, closeDatabase } from './db.js';
 import { applyMigrations } from './migrations.js';
 import { createDataApi } from './data-api.js';
 import { getUserFeatures, userHasFeature } from './features.js';
+import { handlePublicMockRequest } from './routes/mocks.js';
 import { historyLimit } from './routes/shared.js';
 import {
   checkLoginThrottle,
@@ -93,6 +94,43 @@ function authErrorResponse(c: Context, err: unknown) {
   return c.json({ error: 'Unauthorized.' }, 401);
 }
 
+async function runThrottledAuth<T>(
+  c: Context,
+  action: (username: string, password: string) => Promise<T>,
+): Promise<Response | { ok: true; username: string; forwardedFor: string | undefined; result: T }> {
+  let body: unknown;
+  try {
+    body = await c.req.json<unknown>();
+  } catch {
+    return c.json({ error: 'Invalid JSON request body.' }, 400);
+  }
+
+  const credentials = readCredentials(body);
+  if (!credentials) return c.json({ error: 'Both username and password are required.' }, 400);
+
+  const { username, password } = credentials;
+  const forwardedFor = c.req.header('x-forwarded-for');
+  try {
+    const throttle = checkLoginThrottle(username, forwardedFor);
+    if (!throttle.allowed) {
+      c.header('Retry-After', String(throttle.retryAfterSeconds));
+      return c.json({ error: 'Too many sign-in attempts. Try again in 15 minutes.' }, 429);
+    }
+    const result = await action(username, password);
+    clearLoginFailures(username, forwardedFor);
+    return { ok: true, username, forwardedFor, result };
+  } catch (err) {
+    if (err instanceof AuthConfigError) {
+      return c.json({ error: err.message }, 503);
+    }
+    if (err instanceof AuthUnauthorizedError) {
+      recordFailedAuthAttempt(username, forwardedFor);
+      return c.json({ error: err.message }, 401);
+    }
+    return c.json({ error: 'Unexpected authentication error.' }, 500);
+  }
+}
+
 function truncateUtf8(input: string, maxBytes: number): { value: string; truncated: boolean } {
   const raw = Buffer.from(input, 'utf8');
   if (raw.length <= maxBytes) return { value: input, truncated: false };
@@ -129,38 +167,10 @@ app.post(
     onError: (c) => c.json({ error: 'Request payload exceeds maximum allowed size.' }, 413),
   }),
   async (c) => {
-    let body: unknown;
-    try {
-      body = await c.req.json<unknown>();
-    } catch {
-      return c.json({ error: 'Invalid JSON request body.' }, 400);
-    }
-
-    const credentials = readCredentials(body);
-    if (!credentials) return c.json({ error: 'Both username and password are required.' }, 400);
-
-    const { username, password } = credentials;
-    const forwardedFor = c.req.header('x-forwarded-for');
-    try {
-      const throttle = checkLoginThrottle(username, forwardedFor);
-      if (!throttle.allowed) {
-        c.header('Retry-After', String(throttle.retryAfterSeconds));
-        return c.json({ error: 'Too many sign-in attempts. Try again in 15 minutes.' }, 429);
-      }
-      const tokenResponse = await issueBearerToken(username, password);
-      clearLoginFailures(username, forwardedFor);
-      c.header('Cache-Control', 'no-store');
-      return c.json(tokenResponse, 200);
-    } catch (err) {
-      if (err instanceof AuthConfigError) {
-        return c.json({ error: err.message }, 503);
-      }
-      if (err instanceof AuthUnauthorizedError) {
-        recordFailedAuthAttempt(username, forwardedFor);
-        return c.json({ error: err.message }, 401);
-      }
-      return c.json({ error: 'Unexpected authentication error.' }, 500);
-    }
+    const auth = await runThrottledAuth(c, issueBearerToken);
+    if (auth instanceof Response) return auth;
+    c.header('Cache-Control', 'no-store');
+    return c.json(auth.result, 200);
   },
 );
 
@@ -292,45 +302,26 @@ app.post(
       return c.json({ error: 'Sign-in is available only from the local apiman UI.' }, 403);
     }
 
-    let body: unknown;
-    try {
-      body = await c.req.json<unknown>();
-    } catch {
-      return c.json({ error: 'Invalid JSON request body.' }, 400);
-    }
-
-    const credentials = readCredentials(body);
-    if (!credentials) return c.json({ error: 'Both username and password are required.' }, 400);
-
-    const { username, password } = credentials;
-    const forwardedFor = c.req.header('x-forwarded-for');
-    try {
-      const throttle = checkLoginThrottle(username, forwardedFor);
-      if (!throttle.allowed) {
-        c.header('Retry-After', String(throttle.retryAfterSeconds));
-        return c.json({ error: 'Too many sign-in attempts. Try again in 15 minutes.' }, 429);
-      }
+    const auth = await runThrottledAuth(c, async (username, password) => {
       assertTokenSecretConfigured();
-      const user = await authenticateCredentials(username, password);
-      removeExpiredSessions();
-      const sessionId = crypto.randomBytes(32).toString('base64url');
-      const createdAtMs = Date.now();
-      db.prepare('INSERT INTO sessions(id, user_id, expires_at, created_at, last_seen_at) VALUES (?, ?, ?, ?, ?)')
-        .run(hashSessionId(sessionId), user.id, createdAtMs + tokenTtlSeconds() * 1000, new Date(createdAtMs).toISOString(), createdAtMs);
-      clearLoginFailures(username, forwardedFor);
-      c.header('Set-Cookie', sessionCookie(sessionId, c.req.url));
-      c.header('Cache-Control', 'no-store');
-      return c.json({ authenticated: true, displayName: user.displayName, user: { id: user.id, username: user.username, displayName: user.displayName, role: user.role } }, 200);
-    } catch (err) {
-      if (err instanceof AuthConfigError) {
-        return c.json({ error: err.message }, 503);
-      }
-      if (err instanceof AuthUnauthorizedError) {
-        recordFailedAuthAttempt(username, forwardedFor);
-        return c.json({ error: err.message }, 401);
-      }
-      return c.json({ error: 'Unexpected authentication error.' }, 500);
-    }
+      return authenticateCredentials(username, password);
+    });
+    if (auth instanceof Response) return auth;
+
+    const user = auth.result;
+    removeExpiredSessions();
+    const sessionId = crypto.randomBytes(32).toString('base64url');
+    const createdAtMs = Date.now();
+    db.prepare('INSERT INTO sessions(id, user_id, expires_at, created_at, last_seen_at) VALUES (?, ?, ?, ?, ?)')
+      .run(hashSessionId(sessionId), user.id, createdAtMs + tokenTtlSeconds() * 1000, new Date(createdAtMs).toISOString(), createdAtMs);
+    const features = getUserFeatures(user.id, user.role);
+    c.header('Set-Cookie', sessionCookie(sessionId, c.req.url));
+    c.header('Cache-Control', 'no-store');
+    return c.json({
+      authenticated: true,
+      displayName: user.displayName,
+      user: { id: user.id, username: user.username, displayName: user.displayName, role: user.role, features },
+    }, 200);
   },
 );
 
@@ -345,6 +336,8 @@ app.post('/api/auth/logout', (c) => {
   c.header('Cache-Control', 'no-store');
   return c.json({ authenticated: false });
 });
+
+app.all('/api/mock/:username/:method/:name', handlePublicMockRequest);
 
 app.route('/api', createDataApi());
 

@@ -3,6 +3,7 @@ import { uiConfig } from './config';
 import { ApiHelper } from './helpers/api';
 import { ComparePage } from './pages/ComparePage';
 import { LoginPage } from './pages/LoginPage';
+import { MocksPage } from './pages/MocksPage';
 import { RunnerPage } from './pages/RunnerPage';
 import { WebTokenPage } from './pages/WebTokenPage';
 import { WorkbenchPage } from './pages/WorkbenchPage';
@@ -22,6 +23,7 @@ export interface UiFixtures {
   loginPage: LoginPage;
   workbenchPage: WorkbenchPage;
   runnerPage: RunnerPage;
+  mocksPage: MocksPage;
   comparePage: ComparePage;
   webTokenPage: WebTokenPage;
   usersDialog: UsersDialog;
@@ -51,6 +53,9 @@ export const test = base.extend<UiFixtures>({
   },
   runnerPage: async ({ page }, use) => {
     await use(new RunnerPage(page));
+  },
+  mocksPage: async ({ page }, use) => {
+    await use(new MocksPage(page));
   },
   comparePage: async ({ page }, use) => {
     await use(new ComparePage(page));

@@ -1,10 +1,11 @@
-import { ChevronDown, GitCompareArrows, KeyRound, LockKeyhole, LogOut, PanelLeftClose, PanelLeftOpen, Play, Rows3, ShieldCheck } from 'lucide-react';
+import { ChevronDown, GitCompareArrows, KeyRound, LockKeyhole, LogOut, PanelLeftClose, PanelLeftOpen, Play, Rows3, ShieldCheck, Webhook } from 'lucide-react';
 import type { PageView } from '../types';
 import { IconButton } from './ui';
 
 const PAGE_TABS: Array<{ id: PageView; label: string; icon?: typeof GitCompareArrows }> = [
   { id: 'workbench', label: 'Workbench' },
   { id: 'runner', label: 'Runner', icon: Play },
+  { id: 'mocks', label: 'API Mock', icon: Webhook },
   { id: 'compare', label: 'Compare', icon: GitCompareArrows },
   { id: 'webtoken', label: 'Web Token', icon: KeyRound },
 ];
