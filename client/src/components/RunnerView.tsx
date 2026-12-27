@@ -3,51 +3,38 @@ import CodeMirror from '@uiw/react-codemirror';
 import { json } from '@codemirror/lang-json';
 import {
   AlertTriangle,
-  ArrowDown,
-  ArrowUp,
   ChevronDown,
   ChevronRight,
-  Copy,
   Download,
   Globe,
   Play,
   RotateCcw,
-  Trash2,
   X,
 } from 'lucide-react';
 import type { HttpMethod, ProxyAuthConfig, SavedCollection } from '../types';
 import { editorSearchExtension, isJsonPayload } from '../utils/editorSearch';
 import { formatSize, methodStyles, prettyBody, statusMeta } from '../utils/http';
 import { ModalFrame } from './Modal';
+import {
+  RequestQueueSelector,
+  swapQueueItems,
+  type QueueEntry,
+  type RunnerEnvironment,
+  type RunnerRequestItem,
+} from './runner/RequestQueueSelector';
 
 const UI_HEADERS = { 'X-Apiman-Client': 'local-ui' } as const;
 const JSON_RO_EXT = [json(), editorSearchExtension];
 const TEXT_RO_EXT = [editorSearchExtension];
 
-interface RunnerRequestItem {
-  id: string;
-  collectionId: string | null;
-  name: string;
-  method: HttpMethod;
-  url: string;
-  sortOrder: number;
-  requiredVariables: string[];
-}
-
-interface RunnerEnvironment {
-  id: string;
-  name: string;
-  isActive: number;
-  variableKeys: string[];
-}
-
-interface QueueEntry {
-  queueId: string;
-  requestId: string;
+function formatElapsed(ms: number): string {
+  if (ms >= 1000) return `${(ms / 1000).toFixed(2)} s`;
+  return `${Math.round(ms)} ms`;
 }
 
 interface RunnerResultEntry {
   index: number;
+  iteration?: number;
   requestId: string;
   name: string;
   method: HttpMethod;
@@ -76,24 +63,22 @@ interface RunnerResultPayload {
   runId: string;
   startedAt: string;
   finishedAt: string;
+  totalElapsedMs?: number;
   environmentId: string | null;
   environmentName: string | null;
   maxRequests: number;
+  maxIterations?: number;
+  maxDelayMs?: number;
+  maxTotalExecutions?: number;
+  iterations: number;
+  delayMs: number;
+  totalDelayMs: number;
   stopOnError: boolean;
   total: number;
   succeeded: number;
   failed: number;
   skipped: number;
   results: RunnerResultEntry[];
-}
-
-function swapItems<T>(items: T[], fromIndex: number, toIndex: number): T[] {
-  if (toIndex < 0 || toIndex >= items.length) return items;
-  const copy = [...items];
-  const [moved] = copy.splice(fromIndex, 1);
-  if (moved === undefined) return items;
-  copy.splice(toIndex, 0, moved);
-  return copy;
 }
 
 export function RunnerView({ active }: { active: boolean }) {
@@ -104,12 +89,17 @@ export function RunnerView({ active }: { active: boolean }) {
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState('');
   const [maxRequests, setMaxRequests] = useState(10);
+  const [maxIterations, setMaxIterations] = useState(10);
+  const [maxDelayMs, setMaxDelayMs] = useState(10_000);
+  const [maxTotalExecutions, setMaxTotalExecutions] = useState(50);
   const [collections, setCollections] = useState<SavedCollection[]>([]);
   const [requests, setRequests] = useState<RunnerRequestItem[]>([]);
   const [environments, setEnvironments] = useState<RunnerEnvironment[]>([]);
 
   const [selectedEnvId, setSelectedEnvId] = useState<string>('');
   const [stopOnError, setStopOnError] = useState(true);
+  const [iterations, setIterations] = useState(1);
+  const [delayMs, setDelayMs] = useState(0);
   const [queue, setQueue] = useState<QueueEntry[]>([]);
 
   const [running, setRunning] = useState(false);
@@ -131,11 +121,17 @@ export function RunnerView({ active }: { active: boolean }) {
       }
       const data = (await res.json()) as {
         maxRequests: number;
+        maxIterations?: number;
+        maxDelayMs?: number;
+        maxTotalExecutions?: number;
         collections: SavedCollection[];
         requests: RunnerRequestItem[];
         environments: RunnerEnvironment[];
       };
       setMaxRequests(data.maxRequests);
+      if (typeof data.maxIterations === 'number') setMaxIterations(data.maxIterations);
+      if (typeof data.maxDelayMs === 'number') setMaxDelayMs(data.maxDelayMs);
+      if (typeof data.maxTotalExecutions === 'number') setMaxTotalExecutions(data.maxTotalExecutions);
       setCollections(data.collections);
       setRequests(data.requests);
       setEnvironments(data.environments);
@@ -185,18 +181,22 @@ export function RunnerView({ active }: { active: boolean }) {
     return issues;
   }, [queue, requestById, missingByRequestId]);
 
-  const groupedCollections = useMemo(
-    () => [
-      ...collections.map((c) => ({ id: c.id, name: c.name })),
-      { id: null, name: 'Uncategorized' },
-    ],
-    [collections],
-  );
-
   const queuedIds = useMemo(() => new Set(queue.map((item) => item.requestId)), [queue]);
   const limitExceeded = queue.length > maxRequests;
+  const iterationsInvalid = !Number.isInteger(iterations) || iterations < 1 || iterations > maxIterations;
+  const delayInvalid = !Number.isInteger(delayMs) || delayMs < 0 || delayMs > maxDelayMs;
+  const plannedExecutions = iterationsInvalid ? 0 : queue.length * iterations;
+  const totalLimitExceeded = plannedExecutions > maxTotalExecutions;
   const hasSavedRequests = requests.length > 0;
-  const canRun = hasSavedRequests && queue.length > 0 && !limitExceeded && queuedMissingIssues.length === 0 && !running;
+  const canRun =
+    hasSavedRequests &&
+    queue.length > 0 &&
+    !limitExceeded &&
+    !iterationsInvalid &&
+    !delayInvalid &&
+    !totalLimitExceeded &&
+    queuedMissingIssues.length === 0 &&
+    !running;
 
   function toggleRequest(requestId: string) {
     setRunError('');
@@ -241,7 +241,7 @@ export function RunnerView({ active }: { active: boolean }) {
   }
 
   function moveQueueEntry(index: number, delta: -1 | 1) {
-    setQueue((current) => swapItems(current, index, index + delta));
+    setQueue((current) => swapQueueItems(current, index, index + delta));
   }
 
   function resetRunner() {
@@ -251,6 +251,8 @@ export function RunnerView({ active }: { active: boolean }) {
     setRunError('');
     setExpandedRows(new Set());
     setStopOnError(true);
+    setIterations(1);
+    setDelayMs(0);
     setSelectedEnvId(environments.find((env) => env.isActive === 1)?.id ?? '');
   }
 
@@ -270,6 +272,8 @@ export function RunnerView({ active }: { active: boolean }) {
           requestIds: queue.map((entry) => entry.requestId),
           environmentId: selectedEnvId || null,
           stopOnError,
+          iterations,
+          delayMs,
         }),
       });
       const payload = (await res.json().catch(() => ({}))) as RunnerResultPayload & { error?: string };
@@ -305,6 +309,7 @@ export function RunnerView({ active }: { active: boolean }) {
       redacted: redactExport,
       results: runResult.results.map((item) => ({
         index: item.index,
+        ...(item.iteration !== undefined ? { iteration: item.iteration } : {}),
         requestId: item.requestId,
         name: item.name,
         method: item.method,
@@ -367,6 +372,44 @@ export function RunnerView({ active }: { active: boolean }) {
               ))}
             </select>
           </div>
+          <label
+            className="inline-flex items-center gap-1.5 text-xs text-slate-300"
+            title={`Maximum ${maxIterations} iterations per run (configured via APIMAN_RUNNER_MAX_ITERATIONS)`}
+          >
+            <span>Iterations</span>
+            <input
+              type="number"
+              aria-label="Runner iterations"
+              min={1}
+              max={maxIterations}
+              step={1}
+              value={Number.isFinite(iterations) ? iterations : ''}
+              onChange={(event) => {
+                const raw = event.target.value;
+                setIterations(raw === '' ? Number.NaN : Math.trunc(Number(raw)));
+                setRunError('');
+              }}
+              className="form-input !h-9 w-[64px] !px-2 !py-0 text-xs"
+            />
+            <span className="text-[11px] text-slate-400">/ {maxIterations}</span>
+          </label>
+          <label className="inline-flex items-center gap-1.5 text-xs text-slate-300" title="Delay after each response before sending the next request (e.g. 100 or 1000 ms)">
+            <span>Delay (ms)</span>
+            <input
+              type="number"
+              aria-label="Runner base delay (ms)"
+              min={0}
+              max={maxDelayMs}
+              step={50}
+              value={Number.isFinite(delayMs) ? delayMs : ''}
+              onChange={(event) => {
+                const raw = event.target.value;
+                setDelayMs(raw === '' ? Number.NaN : Math.trunc(Number(raw)));
+                setRunError('');
+              }}
+              className="form-input !h-9 w-[82px] !px-2 !py-0 text-xs"
+            />
+          </label>
           <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-slate-300">
             <input
               type="checkbox"
@@ -385,6 +428,17 @@ export function RunnerView({ active }: { active: boolean }) {
           >
             Selected: {queue.length} / {maxRequests} max
           </span>
+          {iterations > 1 && !iterationsInvalid && (
+            <span
+              className={`rounded-md px-2 py-0.5 text-xs font-medium ring-1 ${
+                totalLimitExceeded
+                  ? 'bg-rose-500/15 text-rose-200 ring-rose-400/35'
+                  : 'bg-sky-500/15 text-sky-200 ring-sky-400/30'
+              }`}
+            >
+              Total runs: {plannedExecutions} / {maxTotalExecutions} max
+            </span>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -392,7 +446,7 @@ export function RunnerView({ active }: { active: boolean }) {
             type="button"
             className="secondary-button !min-h-[34px] text-xs"
             onClick={resetRunner}
-            disabled={queue.length === 0 && !runResult && !runError && stopOnError}
+            disabled={queue.length === 0 && !runResult && !runError && stopOnError && iterations === 1 && delayMs === 0}
           >
             <RotateCcw size={13} aria-hidden="true" /> Reset
           </button>
@@ -435,6 +489,21 @@ export function RunnerView({ active }: { active: boolean }) {
           Limit exceeded: you selected {queue.length} requests, but the maximum allowed per run is {maxRequests}. Remove {queue.length - maxRequests} request(s) to continue.
         </p>
       )}
+      {iterationsInvalid && (
+        <p role="alert" className="shrink-0 rounded-lg border border-rose-400/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-100">
+          Iterations must be a whole number between 1 and {maxIterations}.
+        </p>
+      )}
+      {delayInvalid && (
+        <p role="alert" className="shrink-0 rounded-lg border border-rose-400/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-100">
+          Base delay must be a whole number between 0 and {maxDelayMs} ms.
+        </p>
+      )}
+      {totalLimitExceeded && (
+        <p role="alert" className="shrink-0 rounded-lg border border-rose-400/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-100">
+          Total execution limit exceeded: {queue.length} × {iterations} = {plannedExecutions}, but the maximum allowed is {maxTotalExecutions}.
+        </p>
+      )}
       {queuedMissingIssues.length > 0 && (
         <div role="alert" className="shrink-0 rounded-lg border border-amber-400/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-100">
           <p className="font-medium">Run blocked — missing environment variables:</p>
@@ -454,140 +523,19 @@ export function RunnerView({ active }: { active: boolean }) {
       )}
 
       <div className="grid min-h-[340px] flex-1 grid-cols-1 gap-3 lg:grid-cols-[minmax(0,42fr)_minmax(0,58fr)]">
-        <section aria-label="Collections and run queue" className="panel flex min-h-0 flex-col overflow-hidden">
-          <div className="panel-heading flex h-10 shrink-0 items-center justify-between px-3">
-            <h2 className="text-xs font-semibold uppercase tracking-wide text-slate-300">Collections &amp; Queue</h2>
-            <button type="button" className="text-button text-xs" onClick={() => void loadCatalog()} disabled={loading}>
-              {loading ? 'Refreshing…' : 'Refresh'}
-            </button>
-          </div>
-          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-3">
-            {!hasSavedRequests ? (
-              <div className="py-8 text-center text-sm text-slate-400">
-                <p className="font-medium text-slate-200">No saved collections or requests</p>
-                <p className="mt-1 text-xs">Save requests in Workbench before using the Runner.</p>
-              </div>
-            ) : (
-              <>
-                <div className="space-y-3">
-                  {groupedCollections.map((group) => {
-                    const colRequests = requests.filter((r) => r.collectionId === group.id);
-                    if (colRequests.length === 0) return null;
-                    const selectedCount = colRequests.filter((r) => queuedIds.has(r.id)).length;
-                    const allChecked = selectedCount === colRequests.length;
-                    const indeterminate = selectedCount > 0 && !allChecked;
-                    return (
-                      <section key={group.id ?? 'uncategorized'} className="rounded-lg border border-white/10 bg-[var(--surface-inset)] p-2.5">
-                        <label className="flex cursor-pointer items-center gap-2 text-xs font-semibold uppercase tracking-wide text-slate-200">
-                          <input
-                            type="checkbox"
-                            checked={allChecked}
-                            ref={(el) => { if (el) el.indeterminate = indeterminate; }}
-                            onChange={() => toggleCollection(group.id)}
-                            aria-label={`Select collection ${group.name}`}
-                            className="accent-sky-400"
-                          />
-                          <span className="truncate">{group.name}</span>
-                          <span className="ml-auto font-normal text-slate-400">{selectedCount}/{colRequests.length}</span>
-                        </label>
-                        <ul className="mt-2 space-y-1 pl-5">
-                          {colRequests.map((req) => {
-                            const missing = missingByRequestId.get(req.id);
-                            return (
-                              <li key={req.id}>
-                                <label className="flex cursor-pointer items-center gap-2 rounded px-1.5 py-1 text-xs hover:bg-white/[0.04]">
-                                  <input
-                                    type="checkbox"
-                                    checked={queuedIds.has(req.id)}
-                                    onChange={() => toggleRequest(req.id)}
-                                    aria-label={`Select request ${req.name}`}
-                                    className="accent-sky-400"
-                                  />
-                                  <span className={`w-[48px] shrink-0 rounded px-1 py-0.5 text-center text-[10px] font-bold ring-1 ${methodStyles[req.method]}`}>
-                                    {req.method}
-                                  </span>
-                                  <span className="min-w-0 flex-1 truncate text-slate-100">{req.name}</span>
-                                  {missing && missing.length > 0 && (
-                                    <span
-                                      title={`Missing variables: ${missing.map((v) => `{{${v}}}`).join(', ')}`}
-                                      className="shrink-0 rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-200 ring-1 ring-amber-400/30"
-                                    >
-                                      Missing vars
-                                    </span>
-                                  )}
-                                </label>
-                              </li>
-                            );
-                          })}
-                        </ul>
-                      </section>
-                    );
-                  })}
-                </div>
-
-                <section aria-label="Run order queue" className="space-y-2 border-t border-white/10 pt-3">
-                  <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-300">Run Queue ({queue.length})</h3>
-                  {queue.length === 0 ? (
-                    <p className="rounded-lg border border-dashed border-white/10 p-3 text-center text-xs text-slate-400">
-                      Select collections or requests above to build the run queue.
-                    </p>
-                  ) : (
-                    <ol className="space-y-1.5">
-                      {queue.map((entry, index) => {
-                        const req = requestById.get(entry.requestId);
-                        if (!req) return null;
-                        return (
-                          <li key={entry.queueId} className="flex items-center gap-1.5 rounded-lg border border-white/10 bg-[var(--surface-inset)] px-2 py-1.5 text-xs">
-                            <span className="w-5 shrink-0 text-center font-mono text-slate-500">{index + 1}</span>
-                            <span className={`w-[46px] shrink-0 rounded px-1 py-0.5 text-center text-[10px] font-bold ring-1 ${methodStyles[req.method]}`}>
-                              {req.method}
-                            </span>
-                            <span className="min-w-0 flex-1 truncate text-slate-100">{req.name}</span>
-                            <button
-                              type="button"
-                              disabled={index === 0}
-                              onClick={() => moveQueueEntry(index, -1)}
-                              aria-label={`Move ${req.name} up in queue`}
-                              className="rounded p-1 text-slate-400 hover:bg-white/[0.08] hover:text-slate-100 disabled:opacity-30"
-                            >
-                              <ArrowUp size={13} aria-hidden="true" />
-                            </button>
-                            <button
-                              type="button"
-                              disabled={index === queue.length - 1}
-                              onClick={() => moveQueueEntry(index, 1)}
-                              aria-label={`Move ${req.name} down in queue`}
-                              className="rounded p-1 text-slate-400 hover:bg-white/[0.08] hover:text-slate-100 disabled:opacity-30"
-                            >
-                              <ArrowDown size={13} aria-hidden="true" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => duplicateQueueEntry(index)}
-                              aria-label={`Duplicate ${req.name} in queue`}
-                              title="Duplicate in queue"
-                              className="rounded p-1 text-slate-400 hover:bg-white/[0.08] hover:text-slate-100"
-                            >
-                              <Copy size={13} aria-hidden="true" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => removeQueueEntry(entry.queueId)}
-                              aria-label={`Remove ${req.name} from queue`}
-                              className="rounded p-1 text-slate-400 hover:bg-rose-400/10 hover:text-rose-200"
-                            >
-                              <Trash2 size={13} aria-hidden="true" />
-                            </button>
-                          </li>
-                        );
-                      })}
-                    </ol>
-                  )}
-                </section>
-              </>
-            )}
-          </div>
-        </section>
+        <RequestQueueSelector
+          collections={collections}
+          requests={requests}
+          queue={queue}
+          missingByRequestId={missingByRequestId}
+          loading={loading}
+          onRefresh={() => void loadCatalog()}
+          onToggleRequest={toggleRequest}
+          onToggleCollection={toggleCollection}
+          onMoveEntry={moveQueueEntry}
+          onDuplicateEntry={duplicateQueueEntry}
+          onRemoveEntry={removeQueueEntry}
+        />
 
         <section aria-label="Runner results" className="panel flex min-h-0 flex-col overflow-hidden">
           <div className="panel-heading flex h-10 shrink-0 items-center justify-between gap-2 px-3">
@@ -603,13 +551,31 @@ export function RunnerView({ active }: { active: boolean }) {
                     <span className="text-slate-400">{runResult.skipped} skipped</span>
                   </>
                 )}
+                {typeof runResult.totalElapsedMs === 'number' && (
+                  <>
+                    {' · '}
+                    <span
+                      className="text-sky-200"
+                      title={
+                        runResult.totalDelayMs > 0
+                          ? `Includes ${formatElapsed(runResult.totalDelayMs)} total delay`
+                          : 'Total elapsed time'
+                      }
+                    >
+                      Total: {formatElapsed(runResult.totalElapsedMs)}
+                    </span>
+                  </>
+                )}
               </span>
             )}
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto p-3">
             {running ? (
               <div className="grid h-full min-h-[160px] place-items-center text-sm text-slate-300">
-                <span className="inline-flex items-center gap-2"><span className="spinner" aria-hidden="true" /> Running {queue.length} request(s)…</span>
+                <span className="inline-flex items-center gap-2">
+                  <span className="spinner" aria-hidden="true" />
+                  Running {plannedExecutions} execution(s){iterations > 1 ? ` (${queue.length} × ${iterations})` : ''}…
+                </span>
               </div>
             ) : !runResult ? (
               <div className="grid h-full min-h-[160px] place-items-center text-center text-xs text-slate-400">
@@ -638,6 +604,11 @@ export function RunnerView({ active }: { active: boolean }) {
                         <span className={`w-[48px] shrink-0 rounded px-1 py-0.5 text-center text-[10px] font-bold ring-1 ${methodStyles[item.method]}`}>
                           {item.method}
                         </span>
+                        {runResult.iterations > 1 && item.iteration !== undefined && (
+                          <span className="shrink-0 rounded bg-sky-500/15 px-1.5 py-0.5 font-mono text-[10px] font-medium text-sky-200 ring-1 ring-sky-400/25">
+                            Iter {item.iteration}
+                          </span>
+                        )}
                         <span className="min-w-0 flex-1 truncate font-medium text-slate-100">{item.name}</span>
                         {res && meta ? (
                           <span className={`shrink-0 rounded px-1.5 py-0.5 font-semibold ring-1 ${meta.className}`}>

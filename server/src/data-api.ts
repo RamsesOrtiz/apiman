@@ -19,9 +19,11 @@ import {
 import { registerAdminRoutes } from './routes/admin.js';
 import { registerEnvironmentRoutes } from './routes/environments.js';
 import { registerHistoryRoutes } from './routes/history.js';
+import { registerLoadTestRoutes } from './routes/loadtest.js';
 import { registerMockRoutes } from './routes/mocks.js';
 import { registerRunnerRoutes } from './routes/runner.js';
 import { registerSavedRoutes } from './routes/saved.js';
+import { registerTicketRoutes } from './routes/tickets.js';
 import { apiError, isPlainObject, parseBody, type ApiContext } from './routes/shared.js';
 
 const origins = new Set(ALLOWED_UI_ORIGINS);
@@ -113,6 +115,7 @@ export function createDataApi(): Hono<{ Variables: { userId: string } }> {
   });
 
   registerAdminRoutes(api);
+  registerTicketRoutes(api);
   const workbenchGuard = requireFeature('workbench');
   for (const path of [
     '/workspaces',
@@ -132,6 +135,7 @@ export function createDataApi(): Hono<{ Variables: { userId: string } }> {
   registerHistoryRoutes(api);
   registerEnvironmentRoutes(api);
   registerRunnerRoutes(api);
+  registerLoadTestRoutes(api);
   registerMockRoutes(api);
 
   return api;

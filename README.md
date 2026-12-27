@@ -2,7 +2,7 @@
 
 APIman is a local API request workbench with a React/Vite frontend and an authenticated Hono/Node.js proxy. User-configured target requests go through the local backend; the browser does not call those targets directly.
 
-> **Status:** v6 MVP complete (SQLite schema v8, **API Mock** live endpoints, **Runner** batch tool, full UI POM suite with `.env` config; `npm run test:api`: 36 passed, `npm run test:ui -- --workers=3`: 40 passed). See [v6-mvp-plan.md](plans/v6-mvp-plan.md), [test/README.md](test/README.md), and [PROGRESS.md](plans/PROGRESS.md).
+> **Status:** v7 MVP complete (SQLite schema v10, Runner iterations & delay, **Load Test**, **Support Tickets**; `npm run test:api -- --workers=3`: 38 passed, `npm run test:ui -- --workers=3`: 41/42 + `runner-view.spec.ts` 1 passed). See [v7-mvp-plan.md](plans/v7-mvp-plan.md), [test/README.md](test/README.md), and [PROGRESS.md](plans/PROGRESS.md).
 
 ## Features
 
@@ -16,10 +16,12 @@ APIman is a local API request workbench with a React/Vite frontend and an authen
 - Compare payloads in the dedicated **JSON/TXT Compare view** (two side-by-side CodeMirror editors, optional JSON key sorting, visible diff highlighting, Paste/Copy/Clear/Find & Replace/Compare controls, and a Response **Compare** shortcut).
 - Decode JWTs locally in the **Web Token** view (`Decoded only — signature NOT verified`, `exp`/`iat`/`nbf` timing status, and read-only **Find** in decoded payload).
 - Create live local mocks in the **API Mock** view (up to `APIMAN_MOCKS_MAX_PER_USER`, default `5`, served without restart at `/api/mock/<username>/<method>/<name>` while the owner has an active DB session; returns a uniform `404` when unavailable to prevent username/session enumeration, rate-limited via `APIMAN_MOCK_RATE_LIMIT_MAX` / `APIMAN_MOCK_RATE_LIMIT_WINDOW_MS`, strict client/server validation, dirty-state **Update Mock** disabling, Import/Copy cURL, `hit_count`/`last_called_at`, simulated `delay_ms` `0–5000`, unconditional CSP sandbox headers, and **Test in Workbench**).
-- Batch-execute saved collections in the **Runner** view (collection/request checkboxes, in-memory queue with **up/down sort arrows** & **Duplicate**, missing `{{var}}` blocking, `APIMAN_RUNNER_MAX_REQUESTS` limit default `10`, sequential execution with **Stop on first error** default, collapsed one-line summaries expandable to details, **Reset**, no history recording, and redacted JSON export).
+- Batch-execute saved collections in the **Runner** view (collection/request checkboxes, in-memory queue with **up/down sort arrows** & **Duplicate**, missing `{{var}}` blocking, **Iterations** `APIMAN_RUNNER_MAX_ITERATIONS` default `10`, post-response **Base delay** `APIMAN_RUNNER_MAX_DELAY_MS`, total execution cap `APIMAN_RUNNER_MAX_TOTAL_EXECUTIONS`, `APIMAN_RUNNER_MAX_REQUESTS` limit default `10`, sequential execution with **Stop on first error** default, total elapsed time display, collapsed one-line summaries expandable to details, `Iter #` pills, **Reset**, no history recording, and redacted JSON export).
+- Run bounded parallel performance tests in the **Load Test** view (reuses Runner queue selector, configurable virtual users `APIMAN_LOADTEST_MAX_VUS`, duration `APIMAN_LOADTEST_MAX_DURATION_SEC`, think delay `APIMAN_LOADTEST_MIN_DELAY_MS`, max targets `APIMAN_LOADTEST_MAX_REQUESTS`, live **NDJSON** telemetry streaming, empty baseline & live-animated inline **SVG** timeline graph, **strictly blocks `/api/mock/*` targets**, single-flight `409` guard, no history recording, and JSON summary export with resolved target URLs).
+- Communicate with administrators via **Support Tickets** in the account menu (available to **all authenticated users** regardless of `workbench` access; text-only `title` + `4,000`-char `message`, open cap `APIMAN_TICKETS_MAX_OPEN_PER_USER=5`, transactional **10-message auto-close** as `closed_unsolved`, admin status updates with status message & **soft delete** hidden from users / read-only `Deleted` for admins, and unread notification badges over the profile menu).
 - Resize the desktop **History / Saved** sidebar in-session (`220px–520px`, default `280px`, drag handle + `ArrowLeft`/`ArrowRight`/`Home`/`End` keyboard support, no persistence).
 - Change your own password from the account menu (verifies current password, bumps `auth_version`, and revokes all other sessions and bearer tokens).
-- Admin tools: manage users (add, **Filter** by name/username/role, disable, update roles, reset passwords with confirmation banner, delete — with self-modification/last-admin guardrails), configure extensible **Feature Access** (`Workbench`, `Runner`, `API Mock`, `Compare`, `Web Token` — enforced server-side with immediate session revocation on downgrade), and inspect the read-only, paginated **Audit log** with action filtering.
+- Admin tools: manage users (add, **Filter** by name/username/role, disable, update roles, reset passwords with confirmation banner, delete — with self-modification/last-admin guardrails), configure extensible **Feature Access** (`Workbench`, `Runner`, `Load Test`, `API Mock`, `Compare`, `Web Token` — enforced server-side with immediate session revocation on downgrade; **convention:** new features default to enabled for all users unless explicitly opted out), and inspect the read-only, paginated **Audit log** with action filtering.
 - Hardened authentication with `scrypt` passwords, persistent hashed DB sessions, and **persistent SQLite login throttling** (`login_attempts`, `Retry-After` headers, optional `APIMAN_TRUST_PROXY`, and UI sign-in lock on `429` until the username changes).
 - Gate private-network access with an opt-in switch; cloud metadata targets remain blocked.
 
@@ -65,6 +67,8 @@ The default database is `db/apiman.db`; `APIMAN_DB_PATH` can select another path
 - `006_user_feature_access.sql` — extensible `user_feature_access` table for admin-managed per-user feature gating (backfills `workbench`, `compare`, and `webtoken` for existing users).
 - `007_backfill_runner_feature.sql` — backfills the `'runner'` feature key for all existing users.
 - `008_api_mocks.sql` — creates `mock_endpoints` (unique `(owner_user_id, method, name COLLATE NOCASE)`) and backfills the `'mocks'` feature key for all existing users.
+- `009_loadtest_feature.sql` — backfills the `'loadtest'` feature key for all existing users.
+- `010_support_tickets.sql` — creates `support_tickets` (with soft-delete `'deleted'` status), `ticket_messages`, and `ticket_reads` tables.
 
 Before an upgrade migration, APIman creates a backup in `db/backups/` and keeps the latest five.
 
@@ -114,6 +118,7 @@ To enable the staged-file safety hook in this checkout, run `git config core.hoo
 ## Project plans and progress
 
 - [Progress and resume index](plans/PROGRESS.md)
+- [v7 MVP plan](plans/v7-mvp-plan.md)
 - [v6 MVP plan](plans/v6-mvp-plan.md)
 - [v5 MVP plan](plans/v5-mvp-plan.md)
 - [v4 MVP plan](plans/v4-mvp-plan.md)

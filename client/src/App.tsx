@@ -44,6 +44,7 @@ import { ConfirmModal, PromptModal } from './components/Modal';
 import { ChangePasswordDialog } from './components/ChangePasswordDialog';
 import { ExportHistoryModal } from './components/ExportHistoryModal';
 import { AuditLogDialog } from './components/AuditLogDialog';
+import { TicketsDialog } from './components/TicketsDialog';
 import { CompareView } from './components/CompareView';
 import { WebTokenView } from './components/WebTokenView';
 import { ImportCurlModal } from './components/ImportCurlModal';
@@ -51,6 +52,7 @@ import { EnvironmentsDialog } from './components/EnvironmentsDialog';
 import { CollectionsTransferModal } from './components/CollectionsTransferModal';
 import { FeatureAccessDialog } from './components/FeatureAccessDialog';
 import { MocksView } from './components/MocksView';
+import { LoadTestView } from './components/LoadTestView';
 import { RunnerView } from './components/RunnerView';
 import { TemplateInput } from './components/TemplateInput';
 import { AppHeader } from './components/AppHeader';
@@ -83,10 +85,12 @@ function App() {
   const [saveBusy, setSaveBusy] = useState(false);
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
   const [userRole, setUserRole] = useState<'admin' | 'user'>('user');
-  const [userFeatures, setUserFeatures] = useState<FeatureKey[]>(['workbench', 'compare', 'webtoken', 'runner', 'mocks']);
+  const [userFeatures, setUserFeatures] = useState<FeatureKey[]>(['workbench', 'compare', 'webtoken', 'runner', 'mocks', 'loadtest']);
   const [usersDialogOpen, setUsersDialogOpen] = useState(false);
   const [featureAccessOpen, setFeatureAccessOpen] = useState(false);
   const [auditDialogOpen, setAuditDialogOpen] = useState(false);
+  const [ticketsDialogOpen, setTicketsDialogOpen] = useState(false);
+  const [unreadTicketCount, setUnreadTicketCount] = useState(0);
   const [changePasswordOpen, setChangePasswordOpen] = useState(false);
   const [exportHistoryOpen, setExportHistoryOpen] = useState(false);
   const [importCurlOpen, setImportCurlOpen] = useState(false);
@@ -190,10 +194,10 @@ function App() {
           if (payload.authenticated === true) {
             const role = payload.user?.role === 'admin' ? 'admin' : 'user';
             const features: FeatureKey[] = role === 'admin'
-              ? ['workbench', 'compare', 'webtoken', 'runner', 'mocks']
+              ? ['workbench', 'compare', 'webtoken', 'runner', 'mocks', 'loadtest']
               : Array.isArray(payload.user?.features)
                 ? payload.user.features
-                : ['workbench', 'compare', 'webtoken', 'runner', 'mocks'];
+                : ['workbench', 'compare', 'webtoken', 'runner', 'mocks', 'loadtest'];
             setCurrentUserId(typeof payload.user?.id === 'string' ? payload.user.id : null);
             setUserRole(role);
             setUserFeatures(features);
@@ -217,6 +221,28 @@ function App() {
     return () => { active = false; };
   }, []);
 
+  const loadUnreadTickets = () => {
+    void fetch('/api/tickets/unread-count', { cache: 'no-store', headers: { 'X-Apiman-Client': 'local-ui' } })
+      .then(async (res) => {
+        if (!res.ok) return;
+        const data = (await res.json()) as { count?: number };
+        if (typeof data.count === 'number') setUnreadTicketCount(data.count);
+      })
+      .catch(() => undefined);
+  };
+
+  useEffect(() => {
+    if (!authenticated) {
+      setUnreadTicketCount(0);
+      return;
+    }
+    loadUnreadTickets();
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') loadUnreadTickets();
+    }, 30_000);
+    return () => clearInterval(timer);
+  }, [authenticated]);
+
   useEffect(() => {
     if (!authenticated) return;
     function onKeyDown(event: KeyboardEvent) {
@@ -239,6 +265,7 @@ function App() {
         setUsersDialogOpen(false);
         setFeatureAccessOpen(false);
         setAuditDialogOpen(false);
+        setTicketsDialogOpen(false);
         setChangePasswordOpen(false);
         setExportHistoryOpen(false);
         setImportCurlOpen(false);
@@ -616,9 +643,10 @@ function App() {
   const savedPanelProps = { requests: savedRequests, collections, query: savedQuery, onQueryChange: setSavedQuery, selectedId: loadedSavedRequestId, onSelect: (id: string) => confirmDiscardIfDirty(() => { void restoreSavedRequest(id); }), onDuplicate: (id: string) => { void duplicateSaved(id); }, onDelete: (id: string) => { void deleteSaved(id); }, onMove: (id: string, collectionId: string | null) => { void moveSaved(id, collectionId); }, onReorderCollections: (orderedIds: string[]) => { void reorderCollections(orderedIds); }, onReorderRequests: (collectionId: string | null, orderedIds: string[]) => { void reorderRequests(collectionId, orderedIds); }, onRenameCollection: (id: string) => { void renameCollection(id); }, onDeleteCollection: (id: string) => { void deleteCollection(id); }, onAddCollection: () => { void addCollection(); }, onTransfer: () => setCollectionsTransferOpen(true) };
   const historyVisible = isWide ? historyRailOpen : historyDrawerOpen;
 
-  const allowedViews: PageView[] = userRole === 'admin' ? ['workbench', 'compare', 'webtoken', 'runner', 'mocks'] : userFeatures;
+  const allowedViews: PageView[] = userRole === 'admin' ? ['workbench', 'compare', 'webtoken', 'runner', 'mocks', 'loadtest'] : userFeatures;
   const hasWorkbench = allowedViews.includes('workbench');
   const hasRunner = allowedViews.includes('runner');
+  const hasLoadTest = allowedViews.includes('loadtest');
   const hasMocks = allowedViews.includes('mocks');
   const hasCompare = allowedViews.includes('compare');
   const hasWebToken = allowedViews.includes('webtoken');
@@ -639,6 +667,8 @@ function App() {
         onOpenUsers={() => setUsersDialogOpen(true)}
         onOpenFeatureAccess={() => setFeatureAccessOpen(true)}
         onOpenAudit={() => setAuditDialogOpen(true)}
+        onOpenTickets={() => setTicketsDialogOpen(true)}
+        unreadTicketCount={unreadTicketCount}
         onOpenChangePassword={() => setChangePasswordOpen(true)}
         onSignOut={() => void signOut()}
       />
@@ -847,6 +877,12 @@ function App() {
         </div>
       )}
 
+      {hasLoadTest && (
+        <div className={`min-h-0 flex-1 ${pageView === 'loadtest' ? 'flex' : 'hidden'}`}>
+          <LoadTestView active={pageView === 'loadtest'} />
+        </div>
+      )}
+
       {hasMocks && (
         <div className={`min-h-0 flex-1 ${pageView === 'mocks' ? 'flex' : 'hidden'}`}>
           <MocksView
@@ -880,6 +916,16 @@ function App() {
       {usersDialogOpen && <UsersDialog currentUserId={currentUserId} onClose={() => setUsersDialogOpen(false)} />}
       {featureAccessOpen && <FeatureAccessDialog currentUserId={currentUserId} onClose={() => setFeatureAccessOpen(false)} />}
       {auditDialogOpen && <AuditLogDialog onClose={() => setAuditDialogOpen(false)} />}
+      {ticketsDialogOpen && (
+        <TicketsDialog
+          isAdmin={userRole === 'admin'}
+          onUnreadChanged={loadUnreadTickets}
+          onClose={() => {
+            setTicketsDialogOpen(false);
+            loadUnreadTickets();
+          }}
+        />
+      )}
       {changePasswordOpen && <ChangePasswordDialog onClose={() => setChangePasswordOpen(false)} />}
       {exportHistoryOpen && <ExportHistoryModal count={history.length} onClose={() => setExportHistoryOpen(false)} />}
       {importCurlOpen && <ImportCurlModal onImport={handleImportCurl} onClose={() => setImportCurlOpen(false)} />}

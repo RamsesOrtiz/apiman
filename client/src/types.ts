@@ -2,7 +2,7 @@ export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'HEAD' | 
 export type RequestTab = 'Params' | 'Auth' | 'Headers' | 'Body';
 export type ResponseTab = 'Body' | 'Headers';
 export type WorkView = 'Request' | 'Response';
-export type PageView = 'workbench' | 'compare' | 'webtoken' | 'runner' | 'mocks';
+export type PageView = 'workbench' | 'compare' | 'webtoken' | 'runner' | 'mocks' | 'loadtest';
 export type FeatureKey = PageView;
 export type RailTab = 'History' | 'Saved';
 

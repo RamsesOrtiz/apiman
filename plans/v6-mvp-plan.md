@@ -1,7 +1,7 @@
 # apiman v6 MVP plan — API Mock
 
 **Created:** 2026-12-24
-**Status:** Completed (implemented & verified on `v6-mvp`)
+**Status:** Closed (merged to `main` via PR #8 `c57f329`; owner confirmed `npm run typecheck` & `npm run build` passed 2026-12-26)
 **Branch:** `v6-mvp` (branched from `main` `392cf61`, tracking `origin/v6-mvp`)
 **Parent index:** [PROGRESS.md](PROGRESS.md)
 **Schema impact:** Migration `008_api_mocks.sql` (new `mock_endpoints` table + `'mocks'` backfill in `user_feature_access`).

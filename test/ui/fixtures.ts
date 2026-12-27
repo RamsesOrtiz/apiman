@@ -3,11 +3,13 @@ import { uiConfig } from './config';
 import { ApiHelper } from './helpers/api';
 import { ComparePage } from './pages/ComparePage';
 import { LoginPage } from './pages/LoginPage';
+import { LoadTestPage } from './pages/LoadTestPage';
 import { MocksPage } from './pages/MocksPage';
 import { RunnerPage } from './pages/RunnerPage';
 import { WebTokenPage } from './pages/WebTokenPage';
 import { WorkbenchPage } from './pages/WorkbenchPage';
 import { ChangePasswordDialog, FeatureAccessDialog, UsersDialog } from './pages/dialogs/AdminDialogs';
+import { TicketsDialog } from './pages/dialogs/TicketsDialog';
 import {
   CollectionsTransferModal,
   EnvironmentsDialog,
@@ -23,12 +25,14 @@ export interface UiFixtures {
   loginPage: LoginPage;
   workbenchPage: WorkbenchPage;
   runnerPage: RunnerPage;
+  loadTestPage: LoadTestPage;
   mocksPage: MocksPage;
   comparePage: ComparePage;
   webTokenPage: WebTokenPage;
   usersDialog: UsersDialog;
   featureAccessDialog: FeatureAccessDialog;
   changePasswordDialog: ChangePasswordDialog;
+  ticketsDialog: TicketsDialog;
   environmentsDialog: EnvironmentsDialog;
   exportHistoryModal: ExportHistoryModal;
   importCurlModal: ImportCurlModal;
@@ -54,6 +58,9 @@ export const test = base.extend<UiFixtures>({
   runnerPage: async ({ page }, use) => {
     await use(new RunnerPage(page));
   },
+  loadTestPage: async ({ page }, use) => {
+    await use(new LoadTestPage(page));
+  },
   mocksPage: async ({ page }, use) => {
     await use(new MocksPage(page));
   },
@@ -71,6 +78,9 @@ export const test = base.extend<UiFixtures>({
   },
   changePasswordDialog: async ({ page }, use) => {
     await use(new ChangePasswordDialog(page));
+  },
+  ticketsDialog: async ({ page }, use) => {
+    await use(new TicketsDialog(page));
   },
   environmentsDialog: async ({ page }, use) => {
     await use(new EnvironmentsDialog(page));

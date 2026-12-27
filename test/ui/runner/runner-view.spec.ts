@@ -13,7 +13,9 @@ test('should-manage-runner-queue-missing-vars-execution-reset-and-export', async
 
   // Switch to Runner with no saved requests -> empty state disables Run.
   await runnerPage.openView('Runner');
-  await expect(page.getByText('No saved collections or requests')).toBeVisible();
+  await expect(
+    page.getByRole('region', { name: 'Collections and run queue' }).getByText('No saved collections or requests'),
+  ).toBeVisible();
   await expect(runnerPage.runButton).toBeDisabled();
 
   const wsId = await api.defaultWorkspaceId();
@@ -50,8 +52,15 @@ test('should-manage-runner-queue-missing-vars-execution-reset-and-export', async
     await runnerPage.duplicateQueueButton('Health Check').click();
     await expect(page.getByText(`Selected: 2 / ${config.maxRunnerRequests} max`)).toBeVisible();
 
+    await runnerPage.iterationsInput.fill('2');
+    await runnerPage.delayInput.fill('50');
+    await expect(page.getByText(/Total runs: 4 \//)).toBeVisible();
+
     await runnerPage.runButton.click();
-    await expect(page.getByText('2 passed')).toBeVisible();
+    await expect(page.getByText('4 passed')).toBeVisible();
+    await expect(runnerPage.resultsRegion.getByText(/Total: \d+/)).toBeVisible();
+    await expect(runnerPage.resultsRegion.getByText('Iter 1').first()).toBeVisible();
+    await expect(runnerPage.resultsRegion.getByText('Iter 2').first()).toBeVisible();
     const firstRow = runnerPage.resultRowButton(/Health Check/i);
     await expect(firstRow).toHaveAttribute('aria-expanded', 'false');
     await firstRow.click();
@@ -68,6 +77,8 @@ test('should-manage-runner-queue-missing-vars-execution-reset-and-export', async
 
     await runnerPage.resetButton.click();
     await expect(page.getByText(`Selected: 0 / ${config.maxRunnerRequests} max`)).toBeVisible();
+    await expect(runnerPage.iterationsInput).toHaveValue('1');
+    await expect(runnerPage.delayInput).toHaveValue('0');
     await expect(page.getByText('No run results yet')).toBeVisible();
   } finally {
     await api.deleteSavedRequest(r1.id);

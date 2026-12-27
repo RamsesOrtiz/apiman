@@ -71,6 +71,24 @@ export function runnerMaxRequests(): number {
   return Math.min(100, Math.max(1, value));
 }
 
+export function runnerMaxIterations(): number {
+  const parsed = Number(process.env.APIMAN_RUNNER_MAX_ITERATIONS);
+  const value = Math.floor(Number.isFinite(parsed) ? parsed : 10);
+  return Math.min(50, Math.max(1, value));
+}
+
+export function runnerMaxDelayMs(): number {
+  const parsed = Number(process.env.APIMAN_RUNNER_MAX_DELAY_MS);
+  const value = Math.floor(Number.isFinite(parsed) ? parsed : 10_000);
+  return Math.min(60_000, Math.max(0, value));
+}
+
+export function runnerMaxTotalExecutions(): number {
+  const parsed = Number(process.env.APIMAN_RUNNER_MAX_TOTAL_EXECUTIONS);
+  const value = Math.floor(Number.isFinite(parsed) ? parsed : 50);
+  return Math.min(200, Math.max(1, value));
+}
+
 export function mocksLimitPerUser(): number {
   const parsed = Number(process.env.APIMAN_MOCKS_MAX_PER_USER);
   const value = Math.floor(Number.isFinite(parsed) ? parsed : 5);
@@ -87,4 +105,48 @@ export function mockRateLimitWindowMs(): number {
   const parsed = Number(process.env.APIMAN_MOCK_RATE_LIMIT_WINDOW_MS);
   const value = Math.floor(Number.isFinite(parsed) ? parsed : 60_000);
   return Math.min(3_600_000, Math.max(1000, value));
+}
+
+export function loadtestMaxVus(): number {
+  const parsed = Number(process.env.APIMAN_LOADTEST_MAX_VUS);
+  const value = Math.floor(Number.isFinite(parsed) ? parsed : 10);
+  return Math.min(20, Math.max(1, value));
+}
+
+export function loadtestDefaultVus(): number {
+  const max = loadtestMaxVus();
+  const parsed = Number(process.env.APIMAN_LOADTEST_DEFAULT_VUS);
+  const value = Math.floor(Number.isFinite(parsed) ? parsed : 2);
+  return Math.min(max, Math.max(1, value));
+}
+
+export function loadtestMaxDurationSec(): number {
+  const parsed = Number(process.env.APIMAN_LOADTEST_MAX_DURATION_SEC);
+  const value = Math.floor(Number.isFinite(parsed) ? parsed : 60);
+  return Math.min(120, Math.max(5, value));
+}
+
+export function loadtestDefaultDurationSec(): number {
+  const max = loadtestMaxDurationSec();
+  const parsed = Number(process.env.APIMAN_LOADTEST_DEFAULT_DURATION_SEC);
+  const value = Math.floor(Number.isFinite(parsed) ? parsed : 10);
+  return Math.min(max, Math.max(1, value));
+}
+
+export function loadtestMaxRequests(): number {
+  const parsed = Number(process.env.APIMAN_LOADTEST_MAX_REQUESTS);
+  const value = Math.floor(Number.isFinite(parsed) ? parsed : 5);
+  return Math.min(20, Math.max(1, value));
+}
+
+export function loadtestMinDelayMs(): number {
+  const parsed = Number(process.env.APIMAN_LOADTEST_MIN_DELAY_MS);
+  const value = Math.floor(Number.isFinite(parsed) ? parsed : 50);
+  return Math.min(5000, Math.max(0, value));
+}
+
+export function ticketsMaxOpenPerUser(): number {
+  const parsed = Number(process.env.APIMAN_TICKETS_MAX_OPEN_PER_USER);
+  const value = Math.floor(Number.isFinite(parsed) ? parsed : 5);
+  return Math.min(50, Math.max(1, value));
 }
