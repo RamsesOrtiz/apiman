@@ -150,3 +150,15 @@ export function ticketsMaxOpenPerUser(): number {
   const value = Math.floor(Number.isFinite(parsed) ? parsed : 5);
   return Math.min(50, Math.max(1, value));
 }
+
+export function monitorsMaxPerUser(): number {
+  const parsed = Number(process.env.APIMAN_MONITORS_MAX_PER_USER);
+  const value = Math.floor(Number.isFinite(parsed) ? parsed : 5);
+  return Math.min(20, Math.max(1, value));
+}
+
+export function monitorsMinIntervalSec(): number {
+  const parsed = Number(process.env.APIMAN_MONITORS_MIN_INTERVAL_SEC);
+  const value = Math.floor(Number.isFinite(parsed) ? parsed : 60);
+  return Math.min(3600, Math.max(30, value));
+}

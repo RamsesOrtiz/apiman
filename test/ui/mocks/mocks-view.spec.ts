@@ -72,3 +72,60 @@ test('should-validate-create-test-in-workbench-and-delete-api-mock', async ({
   await mocksPage.alertDialog('Delete mock?').getByRole('button', { name: 'Delete mock' }).click();
   await expect(page.getByText('No mocks yet')).toBeVisible();
 });
+
+test('should-disable-test-in-workbench-when-workbench-feature-is-disabled', async ({
+  page,
+  api,
+  config,
+  loginPage,
+  mocksPage,
+  workerAdmin,
+}) => {
+  const stamp = Date.now();
+  const username = `nowb${stamp}`;
+  const displayName = 'Mocks Only User';
+
+  const created = await api.createUser({
+    username,
+    displayName,
+    password: config.regularPassword,
+    role: 'user',
+  });
+
+  await loginPage.goto();
+  await loginPage.signInAs(workerAdmin.username, workerAdmin.password);
+
+  try {
+    // Grant only API Mock (Workbench disabled).
+    await page.evaluate(async (userId) => {
+      const res = await fetch(`/api/admin/users/${encodeURIComponent(userId)}/features`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', 'X-Apiman-Client': 'local-ui' },
+        body: JSON.stringify({ features: ['mocks'] }),
+      });
+      if (!res.ok) throw new Error(`Failed to update features: ${res.status}`);
+    }, created.id);
+
+    await loginPage.logOut();
+    await loginPage.signInAs(username, config.regularPassword, displayName);
+
+    // Workbench tab is absent; user lands on API Mock.
+    await expect(mocksPage.tabButton('Workbench')).toHaveCount(0);
+    await expect(mocksPage.nameInput).toBeVisible();
+
+    // Create an active mock; Test in Workbench must remain disabled with clear tooltip.
+    await mocksPage.nameInput.fill('only-mock');
+    await mocksPage.createButton.click();
+    await expect(page.getByRole('status')).toContainText('Mock created.');
+    await expect(mocksPage.testInWorkbenchButton).toBeDisabled();
+    await expect(mocksPage.testInWorkbenchButton).toHaveAttribute(
+      'title',
+      'Workbench feature is disabled for your account',
+    );
+  } finally {
+    await loginPage.logOut().catch(() => undefined);
+    await loginPage.goto();
+    await loginPage.signInAs(workerAdmin.username, workerAdmin.password);
+    await api.deleteUser(created.id).catch(() => undefined);
+  }
+});

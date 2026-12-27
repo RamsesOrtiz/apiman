@@ -5,13 +5,14 @@ The entry point for resuming work. Keep it short: a current snapshot, links to t
 ## Current snapshot
 
 - **Last reviewed:** 2026-12-27
-- **Current phase:** **v7 MVP complete on `v7-mvp`** (branched from `main` `c57f329`). [v7-mvp-plan.md](v7-mvp-plan.md) (schema v10: Runner iterations/delay, **`Load Test`**, **Support Tickets**) is implemented, consolidated, and verified (`test:api -- --workers=3`: `38 passed`, `test:ui -- --workers=3`: `41/42` + `runner-view.spec.ts` `1 passed`, `security:precommit`: passed).
-- **Open checks:** Commit/push `v7-mvp` and open PR `v7-mvp` → `main` when ready.
+- **Current phase:** **v8 MVP complete on `v8-mvp`** (branched from `main` `b6f71d4`, PR #9 `v7-mvp` merged). [v8-mvp-plan.md](v8-mvp-plan.md) (schema v14: refactors + `node:test`, **Assertions**, **Snapshots**, **Monitors**, **`SOAP / XML` & WSDL**) is consolidated and verified (`test:unit`: `18 passed`, `test:api -- --workers=3`: `42 passed`, `test:ui -- --workers=3`: `48 passed`, `security:precommit`: passed, `build`: `4.61s`).
+- **Open checks:** Commit/push `v8-mvp` and open PR `v8-mvp` → `main` when ready.
 
 ## Plans
 
 | Plan | Use |
 |---|---|
+| [v8 MVP plan](v8-mvp-plan.md) | **Completed** — Quality refactors + `node:test`, Assertions (`011`), Snapshots (`012`), Monitors (`013`), **`SOAP / XML` + WSDL** (`014`, `@codemirror/lang-xml`). |
 | [v7 MVP plan](v7-mvp-plan.md) | **Completed** — Runner iterations/delay, **Load Test** (default enabled, NDJSON live + empty SVG chart, `/api/mock/*` blocked, migration `009`), **Support Tickets** (soft delete, 10-msg auto-close, always-on, migration `010`). |
 | [v6 MVP plan](v6-mvp-plan.md) | **Closed** — **API Mock** (`/api/mock/<user>/<method>/<name>`, migration `008`, merged to `main` via PR #8, `typecheck`/`build` passed). |
 | [v5 MVP plan](v5-mvp-plan.md) | Completed v5 summary (**Runner** batch tool, migration `007`, verification snapshot). |
@@ -24,7 +25,7 @@ The entry point for resuming work. Keep it short: a current snapshot, links to t
 
 ## Resume here
 
-1. Review `git status` / `git diff` on `v7-mvp`, run `npm run typecheck` and `npm run build` if desired, then commit/push and open PR `v7-mvp` → `main`.
+1. Review `git status` / `git diff` on `v8-mvp`, then commit/push and open PR `v8-mvp` → `main`.
 
 ## Known issues and notes
 
@@ -48,4 +49,4 @@ The entry point for resuming work. Keep it short: a current snapshot, links to t
 | 2026-12-24 | Completed v6 **API Mock** (`008_api_mocks.sql`, `mocks.ts`, `MocksView` split under `components/mocks/*`, `.env.example`, `MocksPage.ts`, `mocks.spec.ts`, `mocks-view.spec.ts`), security hardening (CSP sandbox, forbidden headers, bounded rate-limit map, uniform `404` anti-enumeration, transactional cap check, `PATCH` `null` check, shared `runThrottledAuth`, `POST /api/auth/session` `features`, dirty-state **Update Mock**), `security-gate` skill & LF fixes, and `LoginPage.signInAs` scoping. Verified `test:api -- --workers=3`: `36 passed` (`12.2s`), `test:ui`: `39/40` + `mocks-view.spec.ts` `1 passed` (`2.9s`), `security:precommit`: passed. |
 | 2026-12-26 | Closed v6 (PR #8 `c57f329`; owner confirmed `typecheck`/`build` passed). Created & pushed `v7-mvp`, finalized [v7-mvp-plan.md](v7-mvp-plan.md) with owner decisions (Load Test default-enabled + future-feature convention, NDJSON empty/live SVG graph, `/api/mock/` blocked in Load Test, `APIMAN_TICKETS_MAX_OPEN_PER_USER=5`, soft delete, tickets independent of `workbench`), and created wave plans `v7-wave-{1..4}-*.md`. |
 | 2026-12-26 | Completed v7 Wave 1 ([v7-wave-1-runner-plan.md](v7-wave-1-runner-plan.md)): Runner `iterations` (`1–50` via `APIMAN_RUNNER_MAX_ITERATIONS`), `AbortSignal`-aware post-response `delayMs`, `totalExecutions` cap, `totalElapsedMs` display & export, `.env.example` vars, extracted `RequestQueueSelector.tsx`, `Iter #` pills, updated `ARCHITECTURE.md` & tests. Verified `test/backend/runner.spec.ts`: `1 passed`, `test/ui/runner/runner-view.spec.ts`: `1 passed`, `security:precommit`: passed. |
-| 2026-12-27 | Completed v7 Waves 2–4 (consolidated [v7-mvp-plan.md](v7-mvp-plan.md), removed `v7-wave-{1..4}-*.md`): **`Load Test`** (`009_loadtest_feature.sql`, `loadtest.ts` NDJSON stream, `/api/mock/*` block `400`, resolved `targets` export, `TimelineChart.tsx`), **Support Tickets** (`010_support_tickets.sql`, `tickets.ts` workbench-independent, 10-msg auto-close `closed_unsolved`, soft delete `'deleted'`, profile-menu unread badges), updated `README.md` (with default-enabled future-feature policy) & `ARCHITECTURE.md`, and scoped `runner-view.spec.ts` empty-state locator. Verified `test:api -- --workers=3`: `38 passed`, `test:ui -- --workers=3`: `41/42` + `runner-view.spec.ts` `1 passed`, `security:precommit`: passed. |
+| 2026-12-27 | Completed **v8 MVP** Waves 1–6 (consolidated [v8-mvp-plan.md](v8-mvp-plan.md), removed `v8-wave-{1..6}-*.md`): **Test in Workbench** guard; `execution-shared.ts`, `ALL_FEATURES`, view splits, `node:test` + `unit-test-gate`; **Assertions** (`011`, zero-`eval`, collapsible Workbench `X/Y assert`); **Snapshots** (`012`, redacted baselines, `38fr/62fr` layout); **Monitors** (`013`, session-gated, edit + `/api/mock/*` block, 10s polling); **`SOAP / XML` & WSDL** (`014`, `@codemirror/lang-xml`, XXE-safe `wsdl.ts`, `initialFocusRef` fix); updated `README.md` & `ARCHITECTURE.md`. Verified `test:unit`: `18 passed`, `test:api -- --workers=3`: `42 passed`, `test:ui -- --workers=3`: `48 passed`, `security:precommit`: passed, `build`: `4.61s`. |

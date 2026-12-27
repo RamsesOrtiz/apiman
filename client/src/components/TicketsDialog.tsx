@@ -1,60 +1,20 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { MessageSquare, Plus, RefreshCw, Send, Trash2, X } from 'lucide-react';
 import { ConfirmModal, ModalFrame } from './Modal';
-
-type TicketStatus = 'open' | 'answered' | 'resolved' | 'closed_unsolved' | 'closed' | 'deleted';
-
-interface TicketSummary {
-  id: string;
-  ownerUserId: string;
-  ownerUsername: string | null;
-  ownerDisplayName: string | null;
-  title: string;
-  status: TicketStatus;
-  statusMessage: string | null;
-  messageCount: number;
-  maxMessages: number;
-  lastActorRole: 'user' | 'admin';
-  closedAt: string | null;
-  closedByDisplayName: string | null;
-  deletedAt: string | null;
-  deletedByDisplayName: string | null;
-  createdAt: string;
-  updatedAt: string;
-  unread: boolean;
-}
-
-interface TicketMessage {
-  id: string;
-  ticketId: string;
-  authorUserId: string | null;
-  authorRole: 'admin' | 'user';
-  authorDisplayName: string;
-  body: string;
-  createdAt: string;
-}
+import { TicketCreateForm } from './tickets/TicketCreateForm';
+import { TicketListPane } from './tickets/TicketListPane';
+import {
+  CLOSED_STATUSES,
+  MAX_MESSAGE_LEN,
+  MAX_STATUS_MESSAGE_LEN,
+  STATUS_META,
+  formatTicketDateTime as formatDateTime,
+  type TicketMessage,
+  type TicketStatus,
+  type TicketSummary,
+} from './tickets/ticketMeta';
 
 const UI_HEADERS = { 'X-Apiman-Client': 'local-ui' } as const;
-const MAX_TITLE_LEN = 120;
-const MAX_MESSAGE_LEN = 4000;
-const MAX_STATUS_MESSAGE_LEN = 500;
-const CLOSED_STATUSES = new Set<TicketStatus>(['resolved', 'closed_unsolved', 'closed', 'deleted']);
-
-const STATUS_META: Record<TicketStatus, { label: string; className: string }> = {
-  open: { label: 'Open', className: 'bg-sky-500/15 text-sky-200 ring-sky-400/30' },
-  answered: { label: 'Answered', className: 'bg-emerald-500/15 text-emerald-200 ring-emerald-400/30' },
-  resolved: { label: 'Resolved', className: 'bg-teal-500/15 text-teal-200 ring-teal-400/30' },
-  closed_unsolved: { label: 'Closed (Unsolved)', className: 'bg-amber-500/15 text-amber-200 ring-amber-400/30' },
-  closed: { label: 'Closed', className: 'bg-slate-500/15 text-slate-300 ring-slate-400/30' },
-  deleted: { label: 'Deleted', className: 'bg-rose-500/15 text-rose-200 ring-rose-400/35' },
-};
-
-function formatDateTime(iso: string | null): string {
-  if (!iso) return '';
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return iso;
-  return date.toLocaleString();
-}
 
 export function TicketsDialog({
   isAdmin,
@@ -311,143 +271,31 @@ export function TicketsDialog({
         )}
 
         <div className="grid min-h-0 flex-1 grid-cols-1 overflow-hidden md:grid-cols-[minmax(0,38%)_minmax(0,62%)]">
-          {/* Left: ticket list */}
-          <aside aria-label="Ticket list" className="flex min-h-0 flex-col border-b border-white/[0.08] md:border-b-0 md:border-r">
-            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/[0.08] px-3 py-2">
-              <label className="flex items-center gap-1.5 text-xs text-slate-300">
-                <span className="sr-only">Filter by status</span>
-                <select
-                  aria-label="Filter tickets by status"
-                  value={statusFilter}
-                  onChange={(e) => setStatusFilter(e.target.value)}
-                  className="form-input !h-8 w-auto min-w-[140px] !py-0 text-xs"
-                >
-                  <option value="">All statuses</option>
-                  <option value="open">Open</option>
-                  <option value="answered">Answered</option>
-                  <option value="resolved">Resolved</option>
-                  <option value="closed_unsolved">Closed (Unsolved)</option>
-                  <option value="closed">Closed</option>
-                  {isAdmin && <option value="deleted">Deleted</option>}
-                </select>
-              </label>
-              <span className="text-[11px] text-slate-400">
-                {tickets.length} {tickets.length === 1 ? 'ticket' : 'tickets'}
-              </span>
-            </div>
-
-            <div className="min-h-0 flex-1 overflow-y-auto p-2">
-              {loading && tickets.length === 0 ? (
-                <div className="grid min-h-[120px] place-items-center text-xs text-slate-400">Loading tickets…</div>
-              ) : tickets.length === 0 ? (
-                <div className="grid min-h-[120px] place-items-center px-3 text-center text-xs text-slate-400">
-                  No tickets yet. Use New Ticket to message an administrator.
-                </div>
-              ) : (
-                <ul className="space-y-1.5">
-                  {tickets.map((ticket) => {
-                    const meta = STATUS_META[ticket.status];
-                    const active = mode === 'detail' && selectedId === ticket.id;
-                    return (
-                      <li key={ticket.id}>
-                        <button
-                          type="button"
-                          onClick={() => void openTicket(ticket.id)}
-                          className={`w-full rounded-lg border p-2.5 text-left transition ${
-                            active
-                              ? 'border-sky-400/50 bg-sky-500/10'
-                              : 'border-white/[0.08] bg-[var(--surface-inset)] hover:bg-white/[0.04]'
-                          }`}
-                        >
-                          <div className="flex items-start justify-between gap-2">
-                            <p className="min-w-0 truncate text-xs font-semibold text-slate-100">
-                              {ticket.unread && (
-                                <span
-                                  aria-label="Unread update"
-                                  className="mr-1.5 inline-block h-2 w-2 rounded-full bg-rose-400 align-middle"
-                                />
-                              )}
-                              {ticket.title}
-                            </p>
-                            <span className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ring-1 ${meta.className}`}>
-                              {meta.label}
-                            </span>
-                          </div>
-                          <div className="mt-1 flex items-center justify-between gap-2 text-[11px] text-slate-400">
-                            <span className="truncate">
-                              {isAdmin ? `${ticket.ownerDisplayName ?? ticket.ownerUsername ?? 'User'} · ` : ''}
-                              {ticket.messageCount}/{ticket.maxMessages} msgs
-                            </span>
-                            <span className="shrink-0">{formatDateTime(ticket.updatedAt)}</span>
-                          </div>
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-            </div>
-          </aside>
+          <TicketListPane
+            isAdmin={isAdmin}
+            tickets={tickets}
+            statusFilter={statusFilter}
+            loading={loading}
+            selectedId={selectedId}
+            mode={mode}
+            onStatusFilterChange={setStatusFilter}
+            onSelectTicket={(id) => void openTicket(id)}
+          />
 
           {/* Right: create form or conversation thread */}
           <section className="flex min-h-0 flex-1 flex-col overflow-hidden p-4">
             {mode === 'create' || !selectedTicket ? (
-              <form
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  void createTicket();
-                }}
-                className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto"
-              >
-                <div>
-                  <h3 className="text-sm font-semibold text-slate-100">Create a Support Ticket</h3>
-                  <p className="mt-0.5 text-xs text-slate-400">
-                    Text only — images and file attachments are not supported. Max {MAX_MESSAGE_LEN} characters and 10 messages per ticket.
-                    {!isAdmin && ` Open ticket limit: ${maxOpenPerUser}.`}
-                  </p>
-                </div>
-
-                <label className="space-y-1 text-xs text-slate-300">
-                  <span>Title</span>
-                  <input
-                    ref={newTitleInputRef}
-                    type="text"
-                    required
-                    maxLength={MAX_TITLE_LEN}
-                    value={newTitle}
-                    onChange={(e) => setNewTitle(e.target.value)}
-                    placeholder="Short summary of your issue or request"
-                    className="form-input h-9 w-full px-3 text-xs"
-                  />
-                </label>
-
-                <label className="flex min-h-0 flex-1 flex-col space-y-1 text-xs text-slate-300">
-                  <div className="flex items-center justify-between">
-                    <span>Message</span>
-                    <span className="text-[11px] text-slate-400">
-                      {newMessage.length} / {MAX_MESSAGE_LEN}
-                    </span>
-                  </div>
-                  <textarea
-                    required
-                    maxLength={MAX_MESSAGE_LEN}
-                    value={newMessage}
-                    onChange={(e) => setNewMessage(e.target.value)}
-                    placeholder="Describe your issue or request in detail…"
-                    className="form-input min-h-[140px] w-full flex-1 resize-y p-3 text-xs"
-                  />
-                </label>
-
-                <div className="flex justify-end">
-                  <button
-                    type="submit"
-                    disabled={busy || !newTitle.trim() || !newMessage.trim()}
-                    className="send-button inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-4 text-xs font-semibold text-white disabled:opacity-45"
-                  >
-                    <Send size={13} aria-hidden="true" /> Submit Ticket
-                  </button>
-                </div>
-              </form>
+              <TicketCreateForm
+                isAdmin={isAdmin}
+                maxOpenPerUser={maxOpenPerUser}
+                titleInputRef={newTitleInputRef}
+                title={newTitle}
+                message={newMessage}
+                busy={busy}
+                onTitleChange={setNewTitle}
+                onMessageChange={setNewMessage}
+                onSubmit={() => void createTicket()}
+              />
             ) : detailLoading ? (
               <div className="grid flex-1 place-items-center text-xs text-slate-400">Loading conversation…</div>
             ) : (

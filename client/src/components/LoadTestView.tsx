@@ -8,6 +8,7 @@ import {
   type RunnerEnvironment,
   type RunnerRequestItem,
 } from './runner/RequestQueueSelector';
+import { LoadTestMetrics } from './loadtest/LoadTestMetrics';
 import { TimelineChart, type LoadTestBucket } from './loadtest/TimelineChart';
 
 const UI_HEADERS = { 'X-Apiman-Client': 'local-ui' } as const;
@@ -604,34 +605,14 @@ export function LoadTestView({ active }: { active: boolean }) {
           </div>
 
           <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-3">
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6">
-              <div className="rounded-lg border border-white/10 bg-[var(--surface-inset)] p-2.5">
-                <p className="text-[10px] uppercase tracking-wide text-slate-400">Requests</p>
-                <p className="mt-0.5 text-base font-semibold text-slate-100">{liveTotals.totalRequests}</p>
-              </div>
-              <div className="rounded-lg border border-white/10 bg-[var(--surface-inset)] p-2.5">
-                <p className="text-[10px] uppercase tracking-wide text-slate-400">Success</p>
-                <p className="mt-0.5 text-base font-semibold text-emerald-300">{successRate}%</p>
-              </div>
-              <div className="rounded-lg border border-white/10 bg-[var(--surface-inset)] p-2.5">
-                <p className="text-[10px] uppercase tracking-wide text-slate-400">RPS</p>
-                <p className="mt-0.5 text-base font-semibold text-sky-300">{liveTotals.rps}</p>
-              </div>
-              <div className="rounded-lg border border-white/10 bg-[var(--surface-inset)] p-2.5">
-                <p className="text-[10px] uppercase tracking-wide text-slate-400">Avg ms</p>
-                <p className="mt-0.5 text-base font-semibold text-slate-100">{liveTotals.avgMs}</p>
-              </div>
-              <div className="rounded-lg border border-white/10 bg-[var(--surface-inset)] p-2.5">
-                <p className="text-[10px] uppercase tracking-wide text-slate-400">p95 ms</p>
-                <p className="mt-0.5 text-base font-semibold text-amber-200">{liveTotals.p95Ms}</p>
-              </div>
-              <div className="rounded-lg border border-white/10 bg-[var(--surface-inset)] p-2.5">
-                <p className="text-[10px] uppercase tracking-wide text-slate-400">Errors</p>
-                <p className={`mt-0.5 text-base font-semibold ${liveTotals.failed + liveTotals.errorCount > 0 ? 'text-rose-300' : 'text-slate-200'}`}>
-                  {liveTotals.failed + liveTotals.errorCount}
-                </p>
-              </div>
-            </div>
+            <LoadTestMetrics
+              totalRequests={liveTotals.totalRequests}
+              successRate={successRate}
+              rps={liveTotals.rps}
+              avgMs={liveTotals.avgMs}
+              p95Ms={liveTotals.p95Ms}
+              errorTotal={liveTotals.failed + liveTotals.errorCount}
+            />
 
             <TimelineChart
               buckets={buckets}

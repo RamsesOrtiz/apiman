@@ -1,4 +1,4 @@
-import { Activity, ChevronDown, GitCompareArrows, KeyRound, LockKeyhole, LogOut, MessageSquare, PanelLeftClose, PanelLeftOpen, Play, Rows3, ShieldCheck, Webhook } from 'lucide-react';
+import { Activity, ChevronDown, Code2, GitCompareArrows, HeartPulse, KeyRound, LockKeyhole, LogOut, MessageSquare, PanelLeftClose, PanelLeftOpen, Play, Rows3, ShieldCheck, Webhook } from 'lucide-react';
 import type { PageView } from '../types';
 import { IconButton } from './ui';
 
@@ -6,6 +6,8 @@ const PAGE_TABS: Array<{ id: PageView; label: string; icon?: typeof GitCompareAr
   { id: 'workbench', label: 'Workbench' },
   { id: 'runner', label: 'Runner', icon: Play },
   { id: 'loadtest', label: 'Load Test', icon: Activity },
+  { id: 'monitors', label: 'Monitors', icon: HeartPulse },
+  { id: 'soap', label: 'SOAP / XML', icon: Code2 },
   { id: 'mocks', label: 'API Mock', icon: Webhook },
   { id: 'compare', label: 'Compare', icon: GitCompareArrows },
   { id: 'webtoken', label: 'Web Token', icon: KeyRound },

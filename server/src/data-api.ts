@@ -21,8 +21,11 @@ import { registerEnvironmentRoutes } from './routes/environments.js';
 import { registerHistoryRoutes } from './routes/history.js';
 import { registerLoadTestRoutes } from './routes/loadtest.js';
 import { registerMockRoutes } from './routes/mocks.js';
+import { registerMonitorRoutes } from './routes/monitors.js';
 import { registerRunnerRoutes } from './routes/runner.js';
 import { registerSavedRoutes } from './routes/saved.js';
+import { registerSnapshotRoutes } from './routes/snapshots.js';
+import { registerSoapRoutes } from './routes/soap.js';
 import { registerTicketRoutes } from './routes/tickets.js';
 import { apiError, isPlainObject, parseBody, type ApiContext } from './routes/shared.js';
 
@@ -124,6 +127,8 @@ export function createDataApi(): Hono<{ Variables: { userId: string } }> {
     '/collections/*',
     '/requests',
     '/requests/*',
+    '/snapshots',
+    '/snapshots/*',
     '/history',
     '/history/*',
     '/environments',
@@ -132,10 +137,13 @@ export function createDataApi(): Hono<{ Variables: { userId: string } }> {
     api.use(path, workbenchGuard);
   }
   registerSavedRoutes(api);
+  registerSnapshotRoutes(api);
+  registerSoapRoutes(api);
   registerHistoryRoutes(api);
   registerEnvironmentRoutes(api);
   registerRunnerRoutes(api);
   registerLoadTestRoutes(api);
+  registerMonitorRoutes(api);
   registerMockRoutes(api);
 
   return api;

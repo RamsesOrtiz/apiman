@@ -16,11 +16,11 @@ export class BasePage {
     return this.page.getByRole('button', { name: /Hide request sidebar|Show request sidebar/i });
   }
 
-  tabButton(label: 'Workbench' | 'Runner' | 'Load Test' | 'API Mock' | 'Compare' | 'Web Token'): Locator {
+  tabButton(label: 'Workbench' | 'Runner' | 'Load Test' | 'Monitors' | 'SOAP / XML' | 'API Mock' | 'Compare' | 'Web Token'): Locator {
     return this.workspaceNav.getByRole('button', { name: label, exact: true });
   }
 
-  async openView(label: 'Workbench' | 'Runner' | 'Load Test' | 'API Mock' | 'Compare' | 'Web Token'): Promise<void> {
+  async openView(label: 'Workbench' | 'Runner' | 'Load Test' | 'Monitors' | 'SOAP / XML' | 'API Mock' | 'Compare' | 'Web Token'): Promise<void> {
     await this.tabButton(label).click();
   }
 
@@ -28,7 +28,7 @@ export class BasePage {
     await this.accountMenuButton.click();
   }
 
-  async openMenuItem(name: string): Promise<void> {
+  async openMenuItem(name: string | RegExp): Promise<void> {
     await this.openAccountMenu();
     await this.page.getByRole('menuitem', { name }).click();
   }

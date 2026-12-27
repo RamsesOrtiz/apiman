@@ -2,7 +2,7 @@ import type { MiddlewareHandler } from 'hono';
 import { getUserById } from './auth.js';
 import { db } from './db.js';
 
-export const FEATURE_KEYS = ['workbench', 'compare', 'webtoken', 'runner', 'mocks', 'loadtest'] as const;
+export const FEATURE_KEYS = ['workbench', 'compare', 'webtoken', 'runner', 'mocks', 'loadtest', 'monitors', 'soap'] as const;
 export type FeatureKey = (typeof FEATURE_KEYS)[number];
 
 export interface FeatureDescriptor {
@@ -53,6 +53,20 @@ export const FEATURE_CATALOG: readonly FeatureDescriptor[] = [
     key: 'loadtest',
     label: 'Load Test',
     description: 'Run selected requests in parallel with bounded virtual users, duration, and live timeline metrics.',
+    defaultEnabled: true,
+    enforcement: 'server+ui',
+  },
+  {
+    key: 'monitors',
+    label: 'Monitors',
+    description: 'Schedule lightweight session-gated health checks for saved requests with run history and sparklines.',
+    defaultEnabled: true,
+    enforcement: 'server+ui',
+  },
+  {
+    key: 'soap',
+    label: 'SOAP / XML',
+    description: 'Build GET/POST XML and SOAP requests and safely inspect/import operations from WSDL URLs.',
     defaultEnabled: true,
     enforcement: 'server+ui',
   },

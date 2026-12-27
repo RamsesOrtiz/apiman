@@ -2,8 +2,18 @@ export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'HEAD' | 
 export type RequestTab = 'Params' | 'Auth' | 'Headers' | 'Body';
 export type ResponseTab = 'Body' | 'Headers';
 export type WorkView = 'Request' | 'Response';
-export type PageView = 'workbench' | 'compare' | 'webtoken' | 'runner' | 'mocks' | 'loadtest';
+export type PageView = 'workbench' | 'compare' | 'webtoken' | 'runner' | 'mocks' | 'loadtest' | 'monitors' | 'soap';
 export type FeatureKey = PageView;
+export const ALL_FEATURES: readonly FeatureKey[] = [
+  'workbench',
+  'compare',
+  'webtoken',
+  'runner',
+  'mocks',
+  'loadtest',
+  'monitors',
+  'soap',
+];
 export type RailTab = 'History' | 'Saved';
 
 export interface FeatureDescriptor {
@@ -45,6 +55,17 @@ export interface KeyValueRow {
   enabled: boolean;
 }
 
+export interface AssertionResultItem {
+  id: string;
+  target: string;
+  property: string | null;
+  operator: string;
+  expected: string | null;
+  passed: boolean;
+  actual: string | null;
+  message: string;
+}
+
 export interface ProxyResponse {
   status: number;
   statusText: string;
@@ -52,6 +73,7 @@ export interface ProxyResponse {
   sizeBytes: number;
   headers: Record<string, string>;
   body: string;
+  assertions?: AssertionResultItem[];
 }
 
 export interface HistoryItem {

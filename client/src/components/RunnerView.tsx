@@ -1,20 +1,12 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import CodeMirror from '@uiw/react-codemirror';
-import { json } from '@codemirror/lang-json';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlertTriangle,
-  ChevronDown,
-  ChevronRight,
   Download,
   Globe,
   Play,
   RotateCcw,
   X,
 } from 'lucide-react';
-import type { HttpMethod, ProxyAuthConfig, SavedCollection } from '../types';
-import { editorSearchExtension, isJsonPayload } from '../utils/editorSearch';
-import { formatSize, methodStyles, prettyBody, statusMeta } from '../utils/http';
-import { ModalFrame } from './Modal';
+import type { SavedCollection } from '../types';
 import {
   RequestQueueSelector,
   swapQueueItems,
@@ -22,68 +14,12 @@ import {
   type RunnerEnvironment,
   type RunnerRequestItem,
 } from './runner/RequestQueueSelector';
+import { RunnerExportModal } from './runner/RunnerExportModal';
+import { RunnerResultsPane, type RunnerResultPayload } from './runner/RunnerResultsPane';
 
 const UI_HEADERS = { 'X-Apiman-Client': 'local-ui' } as const;
-const JSON_RO_EXT = [json(), editorSearchExtension];
-const TEXT_RO_EXT = [editorSearchExtension];
-
-function formatElapsed(ms: number): string {
-  if (ms >= 1000) return `${(ms / 1000).toFixed(2)} s`;
-  return `${Math.round(ms)} ms`;
-}
-
-interface RunnerResultEntry {
-  index: number;
-  iteration?: number;
-  requestId: string;
-  name: string;
-  method: HttpMethod;
-  url: string;
-  outcome: 'passed' | 'failed' | 'error' | 'skipped';
-  error?: string;
-  request?: {
-    headers: Record<string, string>;
-    headersRedacted?: Record<string, string>;
-    auth: ProxyAuthConfig;
-    body: string;
-    allowPrivateNetwork: boolean;
-  };
-  response?: {
-    status: number;
-    statusText: string;
-    timeMs: number;
-    sizeBytes: number;
-    headers: Record<string, string>;
-    headersRedacted?: Record<string, string>;
-    body: string;
-  };
-}
-
-interface RunnerResultPayload {
-  runId: string;
-  startedAt: string;
-  finishedAt: string;
-  totalElapsedMs?: number;
-  environmentId: string | null;
-  environmentName: string | null;
-  maxRequests: number;
-  maxIterations?: number;
-  maxDelayMs?: number;
-  maxTotalExecutions?: number;
-  iterations: number;
-  delayMs: number;
-  totalDelayMs: number;
-  stopOnError: boolean;
-  total: number;
-  succeeded: number;
-  failed: number;
-  skipped: number;
-  results: RunnerResultEntry[];
-}
 
 export function RunnerView({ active }: { active: boolean }) {
-  const exportTitleId = useId();
-  const exportBtnRef = useRef<HTMLButtonElement>(null);
   const abortRef = useRef<AbortController | null>(null);
 
   const [loading, setLoading] = useState(false);
@@ -537,162 +473,24 @@ export function RunnerView({ active }: { active: boolean }) {
           onRemoveEntry={removeQueueEntry}
         />
 
-        <section aria-label="Runner results" className="panel flex min-h-0 flex-col overflow-hidden">
-          <div className="panel-heading flex h-10 shrink-0 items-center justify-between gap-2 px-3">
-            <h2 className="text-xs font-semibold uppercase tracking-wide text-slate-300">Results</h2>
-            {runResult && (
-              <span role="status" className="text-xs text-slate-300">
-                <span className="text-emerald-300">{runResult.succeeded} passed</span>
-                {' · '}
-                <span className="text-rose-300">{runResult.failed} failed</span>
-                {runResult.skipped > 0 && (
-                  <>
-                    {' · '}
-                    <span className="text-slate-400">{runResult.skipped} skipped</span>
-                  </>
-                )}
-                {typeof runResult.totalElapsedMs === 'number' && (
-                  <>
-                    {' · '}
-                    <span
-                      className="text-sky-200"
-                      title={
-                        runResult.totalDelayMs > 0
-                          ? `Includes ${formatElapsed(runResult.totalDelayMs)} total delay`
-                          : 'Total elapsed time'
-                      }
-                    >
-                      Total: {formatElapsed(runResult.totalElapsedMs)}
-                    </span>
-                  </>
-                )}
-              </span>
-            )}
-          </div>
-          <div className="min-h-0 flex-1 overflow-y-auto p-3">
-            {running ? (
-              <div className="grid h-full min-h-[160px] place-items-center text-sm text-slate-300">
-                <span className="inline-flex items-center gap-2">
-                  <span className="spinner" aria-hidden="true" />
-                  Running {plannedExecutions} execution(s){iterations > 1 ? ` (${queue.length} × ${iterations})` : ''}…
-                </span>
-              </div>
-            ) : !runResult ? (
-              <div className="grid h-full min-h-[160px] place-items-center text-center text-xs text-slate-400">
-                <div>
-                  <p className="text-sm font-medium text-slate-200">No run results yet</p>
-                  <p className="mt-1">Select requests in the left pane and click Run.</p>
-                </div>
-              </div>
-            ) : (
-              <ul className="space-y-2">
-                {runResult.results.map((item) => {
-                  const expanded = expandedRows.has(item.index);
-                  const res = item.response;
-                  const meta = res ? statusMeta(res.status) : null;
-                  const pretty = res ? prettyBody(res.body) : '';
-                  const isJson = res ? isJsonPayload(res.body, res.headers['content-type']) : false;
-                  return (
-                    <li key={`${item.index}-${item.requestId}`} className="overflow-hidden rounded-lg border border-white/10 bg-[var(--surface-inset)]">
-                      <button
-                        type="button"
-                        aria-expanded={expanded}
-                        onClick={() => toggleRow(item.index)}
-                        className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs hover:bg-white/[0.04]"
-                      >
-                        {expanded ? <ChevronDown size={14} className="shrink-0 text-slate-400" aria-hidden="true" /> : <ChevronRight size={14} className="shrink-0 text-slate-400" aria-hidden="true" />}
-                        <span className={`w-[48px] shrink-0 rounded px-1 py-0.5 text-center text-[10px] font-bold ring-1 ${methodStyles[item.method]}`}>
-                          {item.method}
-                        </span>
-                        {runResult.iterations > 1 && item.iteration !== undefined && (
-                          <span className="shrink-0 rounded bg-sky-500/15 px-1.5 py-0.5 font-mono text-[10px] font-medium text-sky-200 ring-1 ring-sky-400/25">
-                            Iter {item.iteration}
-                          </span>
-                        )}
-                        <span className="min-w-0 flex-1 truncate font-medium text-slate-100">{item.name}</span>
-                        {res && meta ? (
-                          <span className={`shrink-0 rounded px-1.5 py-0.5 font-semibold ring-1 ${meta.className}`}>
-                            {res.status} {res.statusText}
-                          </span>
-                        ) : (
-                          <span className="shrink-0 rounded bg-rose-500/15 px-1.5 py-0.5 font-medium text-rose-200 ring-1 ring-rose-400/30">
-                            {item.outcome === 'skipped' ? 'Skipped' : 'Error'}
-                          </span>
-                        )}
-                        {res && <span className="hidden shrink-0 text-slate-400 sm:inline">{res.timeMs} ms</span>}
-                        {res && <span className="hidden shrink-0 text-slate-400 md:inline">{formatSize(res.sizeBytes)}</span>}
-                      </button>
-
-                      {expanded && (
-                        <div className="space-y-3 border-t border-white/10 p-3 text-xs">
-                          <p className="break-all font-mono text-slate-300">{item.url}</p>
-                          {item.error && (
-                            <p className="rounded border border-rose-400/30 bg-rose-500/10 px-2.5 py-1.5 text-rose-100">{item.error}</p>
-                          )}
-                          {res && (
-                            <div className="space-y-2">
-                              <p className="font-semibold uppercase tracking-wide text-slate-400">Response Body</p>
-                              <div className="h-[180px] overflow-hidden rounded border border-white/10">
-                                <CodeMirror
-                                  value={pretty}
-                                  extensions={isJson ? JSON_RO_EXT : TEXT_RO_EXT}
-                                  theme="dark"
-                                  height="100%"
-                                  className="cm-fill cm-readonly"
-                                  aria-label={`Response body for ${item.name}`}
-                                  editable={false}
-                                  basicSetup={{ lineNumbers: true, foldGutter: false, highlightActiveLine: false }}
-                                />
-                              </div>
-                            </div>
-                          )}
-                        </div>
-                      )}
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-          </div>
-        </section>
+        <RunnerResultsPane
+          running={running}
+          plannedExecutions={plannedExecutions}
+          queueLength={queue.length}
+          iterations={iterations}
+          runResult={runResult}
+          expandedRows={expandedRows}
+          onToggleRow={toggleRow}
+        />
       </div>
 
-      <ModalFrame
+      <RunnerExportModal
         open={exportOpen}
-        role="dialog"
-        labelledBy={exportTitleId}
+        redactExport={redactExport}
+        onRedactChange={setRedactExport}
         onClose={() => setExportOpen(false)}
-        initialFocusRef={exportBtnRef}
-        className="panel flex w-full max-w-md flex-col overflow-hidden shadow-2xl"
-      >
-        <header className="panel-heading flex h-12 shrink-0 items-center justify-between gap-2 px-4">
-          <h2 id={exportTitleId} className="font-semibold text-slate-100">Export Runner JSON</h2>
-          <button type="button" aria-label="Close export dialog" className="icon-button" onClick={() => setExportOpen(false)}>
-            <X size={16} aria-hidden="true" />
-          </button>
-        </header>
-        <div className="space-y-3 p-4 text-xs text-slate-300">
-          <div role="note" className="flex items-start gap-2 rounded-lg border border-amber-400/30 bg-amber-500/10 p-3 text-amber-100">
-            <AlertTriangle size={15} aria-hidden="true" className="mt-0.5 shrink-0 text-amber-300" />
-            <p>Exported run files may contain tokens, API keys, cookies, or personal response data. Store the file safely.</p>
-          </div>
-          <label className="flex cursor-pointer items-start gap-2">
-            <input
-              type="checkbox"
-              checked={redactExport}
-              onChange={(event) => setRedactExport(event.target.checked)}
-              className="mt-0.5 accent-sky-400"
-            />
-            <span>Redact sensitive headers (Authorization, Cookie, Set-Cookie, X-API-Key)</span>
-          </label>
-          <div className="flex justify-end gap-2 pt-1">
-            <button type="button" className="secondary-button" onClick={() => setExportOpen(false)}>Cancel</button>
-            <button ref={exportBtnRef} type="button" className="send-button inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-3.5 font-semibold text-white" onClick={exportJson}>
-              <Download size={14} aria-hidden="true" /> Export JSON
-            </button>
-          </div>
-        </div>
-      </ModalFrame>
+        onExport={exportJson}
+      />
     </main>
   );
 }

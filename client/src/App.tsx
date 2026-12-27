@@ -7,17 +7,18 @@ import {
 import type { ReactCodeMirrorRef } from '@uiw/react-codemirror';
 import { isolateHistory } from '@codemirror/commands';
 import { ChevronDown, Send, X } from 'lucide-react';
-import type {
-  FeatureKey,
-  HistoryItem,
-  HttpMethod,
-  KeyValueRow,
-  PageView,
-  ProxyAuthConfig,
-  RailTab,
-  RequestTab,
-  ResponseTab,
-  WorkView,
+import {
+  ALL_FEATURES,
+  type FeatureKey,
+  type HistoryItem,
+  type HttpMethod,
+  type KeyValueRow,
+  type PageView,
+  type ProxyAuthConfig,
+  type RailTab,
+  type RequestTab,
+  type ResponseTab,
+  type WorkView,
 } from './types';
 import {
   DEFAULT_REQUEST_SNAPSHOT,
@@ -44,6 +45,8 @@ import { ConfirmModal, PromptModal } from './components/Modal';
 import { ChangePasswordDialog } from './components/ChangePasswordDialog';
 import { ExportHistoryModal } from './components/ExportHistoryModal';
 import { AuditLogDialog } from './components/AuditLogDialog';
+import { AssertionsDialog } from './components/AssertionsDialog';
+import { SnapshotsModal } from './components/SnapshotsModal';
 import { TicketsDialog } from './components/TicketsDialog';
 import { CompareView } from './components/CompareView';
 import { WebTokenView } from './components/WebTokenView';
@@ -53,7 +56,9 @@ import { CollectionsTransferModal } from './components/CollectionsTransferModal'
 import { FeatureAccessDialog } from './components/FeatureAccessDialog';
 import { MocksView } from './components/MocksView';
 import { LoadTestView } from './components/LoadTestView';
+import { MonitorsView } from './components/MonitorsView';
 import { RunnerView } from './components/RunnerView';
+import { SoapXmlView } from './components/SoapXmlView';
 import { TemplateInput } from './components/TemplateInput';
 import { AppHeader } from './components/AppHeader';
 import { RequestToolbar } from './components/RequestToolbar';
@@ -85,10 +90,12 @@ function App() {
   const [saveBusy, setSaveBusy] = useState(false);
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
   const [userRole, setUserRole] = useState<'admin' | 'user'>('user');
-  const [userFeatures, setUserFeatures] = useState<FeatureKey[]>(['workbench', 'compare', 'webtoken', 'runner', 'mocks', 'loadtest']);
+  const [userFeatures, setUserFeatures] = useState<FeatureKey[]>(() => [...ALL_FEATURES]);
   const [usersDialogOpen, setUsersDialogOpen] = useState(false);
   const [featureAccessOpen, setFeatureAccessOpen] = useState(false);
   const [auditDialogOpen, setAuditDialogOpen] = useState(false);
+  const [assertionsDialogOpen, setAssertionsDialogOpen] = useState(false);
+  const [snapshotsModalOpen, setSnapshotsModalOpen] = useState(false);
   const [ticketsDialogOpen, setTicketsDialogOpen] = useState(false);
   const [unreadTicketCount, setUnreadTicketCount] = useState(0);
   const [changePasswordOpen, setChangePasswordOpen] = useState(false);
@@ -111,6 +118,7 @@ function App() {
   const [workView, setWorkView] = useState<WorkView>('Request');
   const [pageView, setPageView] = useState<PageView>('workbench');
   const [compareIncomingLeft, setCompareIncomingLeft] = useState<string | null>(null);
+  const [compareIncomingRight, setCompareIncomingRight] = useState<string | null>(null);
   const [confirmDialog, setConfirmDialog] = useState<{
     title: string;
     description: string;
@@ -194,10 +202,10 @@ function App() {
           if (payload.authenticated === true) {
             const role = payload.user?.role === 'admin' ? 'admin' : 'user';
             const features: FeatureKey[] = role === 'admin'
-              ? ['workbench', 'compare', 'webtoken', 'runner', 'mocks', 'loadtest']
+              ? [...ALL_FEATURES]
               : Array.isArray(payload.user?.features)
                 ? payload.user.features
-                : ['workbench', 'compare', 'webtoken', 'runner', 'mocks', 'loadtest'];
+                : [...ALL_FEATURES];
             setCurrentUserId(typeof payload.user?.id === 'string' ? payload.user.id : null);
             setUserRole(role);
             setUserFeatures(features);
@@ -607,6 +615,7 @@ function App() {
       auth,
       body: requestBody,
       allowPrivateNetwork,
+      savedRequestId: loadedSavedRequestId,
       onUnauthorized: () => setAuthenticated(false),
       onHistoryCreated: prependHistory,
       onHistorySelected: setSelectedHistoryId,
@@ -643,10 +652,12 @@ function App() {
   const savedPanelProps = { requests: savedRequests, collections, query: savedQuery, onQueryChange: setSavedQuery, selectedId: loadedSavedRequestId, onSelect: (id: string) => confirmDiscardIfDirty(() => { void restoreSavedRequest(id); }), onDuplicate: (id: string) => { void duplicateSaved(id); }, onDelete: (id: string) => { void deleteSaved(id); }, onMove: (id: string, collectionId: string | null) => { void moveSaved(id, collectionId); }, onReorderCollections: (orderedIds: string[]) => { void reorderCollections(orderedIds); }, onReorderRequests: (collectionId: string | null, orderedIds: string[]) => { void reorderRequests(collectionId, orderedIds); }, onRenameCollection: (id: string) => { void renameCollection(id); }, onDeleteCollection: (id: string) => { void deleteCollection(id); }, onAddCollection: () => { void addCollection(); }, onTransfer: () => setCollectionsTransferOpen(true) };
   const historyVisible = isWide ? historyRailOpen : historyDrawerOpen;
 
-  const allowedViews: PageView[] = userRole === 'admin' ? ['workbench', 'compare', 'webtoken', 'runner', 'mocks', 'loadtest'] : userFeatures;
+  const allowedViews: PageView[] = userRole === 'admin' ? [...ALL_FEATURES] : userFeatures;
   const hasWorkbench = allowedViews.includes('workbench');
   const hasRunner = allowedViews.includes('runner');
   const hasLoadTest = allowedViews.includes('loadtest');
+  const hasMonitors = allowedViews.includes('monitors');
+  const hasSoap = allowedViews.includes('soap');
   const hasMocks = allowedViews.includes('mocks');
   const hasCompare = allowedViews.includes('compare');
   const hasWebToken = allowedViews.includes('webtoken');
@@ -813,6 +824,7 @@ function App() {
               saveBusy={saveBusy}
               saveTitle={saveButtonTitle}
               isUpdate={loadedSavedRequestId !== null}
+              onOpenAssertions={() => setAssertionsDialogOpen(true)}
               hasUnsavedChanges={hasUnsavedChanges}
               allowPrivateNetwork={allowPrivateNetwork}
               onAllowPrivateNetworkChange={setAllowPrivateNetwork}
@@ -829,7 +841,7 @@ function App() {
             ))}
           </div>
 
-          <div className="grid min-h-[320px] flex-1 grid-rows-[minmax(0,1fr)] gap-3 lg:grid-cols-[minmax(0,45fr)_minmax(0,55fr)]">
+          <div className="grid min-h-[320px] flex-1 grid-rows-[minmax(0,1fr)] gap-3 lg:grid-cols-[minmax(0,38fr)_minmax(0,62fr)]">
             <RequestEditorPane
               workView={workView}
               requestTab={requestTab}
@@ -862,6 +874,7 @@ function App() {
               selectedHistoryTruncated={selectedHistoryTruncated}
               onTabChange={setResponseTab}
               onCompare={() => { setCompareIncomingLeft(responseBody); setPageView('compare'); }}
+              onOpenSnapshots={loadedSavedRequestId ? () => setSnapshotsModalOpen(true) : undefined}
               onDownload={downloadResponse}
               onCopy={() => void copyResponse()}
               onClear={() => { setResponse(null); setRequestError(''); setSelectedHistoryId(null); }}
@@ -883,11 +896,29 @@ function App() {
         </div>
       )}
 
+      {hasMonitors && (
+        <div className={`min-h-0 flex-1 ${pageView === 'monitors' ? 'flex' : 'hidden'}`}>
+          <MonitorsView active={pageView === 'monitors'} />
+        </div>
+      )}
+
+      {hasSoap && (
+        <div className={`min-h-0 flex-1 ${pageView === 'soap' ? 'flex' : 'hidden'}`}>
+          <SoapXmlView
+            hasWorkbench={hasWorkbench}
+            workspaceId={workspaceId}
+            onSavedToWorkbench={() => { void loadSavedData(); }}
+          />
+        </div>
+      )}
+
       {hasMocks && (
         <div className={`min-h-0 flex-1 ${pageView === 'mocks' ? 'flex' : 'hidden'}`}>
           <MocksView
             active={pageView === 'mocks'}
+            hasWorkbench={hasWorkbench}
             onTestInWorkbench={(mockMethod, mockUrl) => {
+              if (!hasWorkbench) return;
               setMethod(mockMethod);
               changeUrl(mockUrl);
               setAllowPrivateNetwork(true);
@@ -901,7 +932,12 @@ function App() {
 
       {hasCompare && (
         <div className={`min-h-0 flex-1 ${pageView === 'compare' ? 'flex' : 'hidden'}`}>
-          <CompareView incomingLeft={compareIncomingLeft} onConsumeIncomingLeft={() => setCompareIncomingLeft(null)} />
+          <CompareView
+            incomingLeft={compareIncomingLeft}
+            incomingRight={compareIncomingRight}
+            onConsumeIncomingLeft={() => setCompareIncomingLeft(null)}
+            onConsumeIncomingRight={() => setCompareIncomingRight(null)}
+          />
         </div>
       )}
 
@@ -916,6 +952,27 @@ function App() {
       {usersDialogOpen && <UsersDialog currentUserId={currentUserId} onClose={() => setUsersDialogOpen(false)} />}
       {featureAccessOpen && <FeatureAccessDialog currentUserId={currentUserId} onClose={() => setFeatureAccessOpen(false)} />}
       {auditDialogOpen && <AuditLogDialog onClose={() => setAuditDialogOpen(false)} />}
+      {assertionsDialogOpen && loadedSavedRequestId && (
+        <AssertionsDialog
+          requestId={loadedSavedRequestId}
+          requestName={loadedSavedName || 'Saved request'}
+          onClose={() => setAssertionsDialogOpen(false)}
+        />
+      )}
+      {snapshotsModalOpen && loadedSavedRequestId && (
+        <SnapshotsModal
+          requestId={loadedSavedRequestId}
+          requestName={loadedSavedName || 'Saved request'}
+          currentResponse={response}
+          onDiffSnapshot={(baselineBody, currentBody) => {
+            setSnapshotsModalOpen(false);
+            setCompareIncomingLeft(prettyBody(baselineBody));
+            setCompareIncomingRight(prettyBody(currentBody));
+            setPageView('compare');
+          }}
+          onClose={() => setSnapshotsModalOpen(false)}
+        />
+      )}
       {ticketsDialogOpen && (
         <TicketsDialog
           isAdmin={userRole === 'admin'}

@@ -1,11 +1,10 @@
 import crypto from 'node:crypto';
 import type { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
+import { evaluateAssertions, loadAssertionsForRequest } from '../assertions.js';
 import { writeAudit } from '../auth.js';
 import {
   applyEnvironmentToPayload,
-  decryptAuthConfig,
-  extractTemplateVariables,
   findMissingVariables,
   loadEnvironmentMap,
   redactAuthConfig,
@@ -14,7 +13,13 @@ import { db } from '../db.js';
 import { requireFeature } from '../features.js';
 import { ProxyAbortedError, ProxyUpstreamError, ProxyValidationError, executeProxyRequest } from '../proxy.js';
 import { isSensitiveHeader } from '../security.js';
-import type { HttpMethod, ProxyAuthConfig } from '../types.js';
+import {
+  collectRequestStrings,
+  headersRecordFromKv,
+  loadExecutionCatalog,
+  loadOwnedSavedRequests,
+  sleepWithSignal,
+} from './execution-shared.js';
 import {
   apiError,
   isPlainObject,
@@ -23,76 +28,7 @@ import {
   runnerMaxIterations,
   runnerMaxRequests,
   runnerMaxTotalExecutions,
-  type KV,
 } from './shared.js';
-
-interface SavedRow {
-  id: string;
-  collectionId: string | null;
-  name: string;
-  method: HttpMethod;
-  url: string;
-  headersJson: string;
-  body: string;
-  allowPrivateNetwork: number;
-  authEncrypted: string | null;
-  sortOrder: number;
-}
-
-function parseHeaders(headersJson: string): KV[] {
-  try {
-    const parsed: unknown = JSON.parse(headersJson);
-    if (Array.isArray(parsed)) {
-      return parsed.filter(
-        (row): row is KV =>
-          isPlainObject(row) &&
-          typeof row.key === 'string' &&
-          typeof row.value === 'string' &&
-          typeof row.enabled === 'boolean',
-      );
-    }
-  } catch { /* ignore malformed stored JSON */ }
-  return [];
-}
-
-function collectRequestStrings(url: string, headers: KV[], body: string, auth: ProxyAuthConfig): string[] {
-  const strings: string[] = [url, body];
-  for (const row of headers) {
-    if (row.enabled) {
-      strings.push(row.key, row.value);
-    }
-  }
-  if (auth.type === 'bearer') strings.push(auth.token);
-  else if (auth.type === 'basic') strings.push(auth.username, auth.password);
-  else if (auth.type === 'api-key') strings.push(auth.headerName, auth.value);
-  return strings;
-}
-
-function headersRecordFromKv(headers: KV[]): Record<string, string> {
-  const result: Record<string, string> = {};
-  for (const row of headers) {
-    if (row.enabled && row.key.trim()) {
-      result[row.key.trim()] = row.value;
-    }
-  }
-  return result;
-}
-
-function sleepWithSignal(ms: number, signal?: AbortSignal): Promise<boolean> {
-  if (ms <= 0) return Promise.resolve(!signal?.aborted);
-  if (signal?.aborted) return Promise.resolve(false);
-  return new Promise((resolve) => {
-    const onAbort = () => {
-      clearTimeout(timer);
-      resolve(false);
-    };
-    const timer = setTimeout(() => {
-      signal?.removeEventListener('abort', onAbort);
-      resolve(true);
-    }, ms);
-    signal?.addEventListener('abort', onAbort, { once: true });
-  });
-}
 
 function getRunnerLimits() {
   return {
@@ -112,62 +48,9 @@ export function registerRunnerRoutes(api: Hono<{ Variables: { userId: string } }
 
   api.get('/runner/catalog', (c) => {
     const uid = c.get('userId');
-    const workspace = db
-      .prepare('SELECT id FROM workspaces WHERE owner_user_id=? ORDER BY is_default DESC, created_at LIMIT 1')
-      .get(uid) as { id: string } | undefined;
-
-    const collections = workspace
-      ? (db
-          .prepare('SELECT id, name, sort_order AS sortOrder FROM collections WHERE workspace_id=? ORDER BY sort_order, name')
-          .all(workspace.id) as Array<{ id: string; name: string; sortOrder: number }>)
-      : [];
-
-    const requestRows = workspace
-      ? (db
-          .prepare(
-            `SELECT id, collection_id AS collectionId, name, method, url, headers_json AS headersJson,
-            body, allow_private_network AS allowPrivateNetwork, auth_encrypted AS authEncrypted, sort_order AS sortOrder
-            FROM saved_requests WHERE workspace_id=? ORDER BY sort_order, name`,
-          )
-          .all(workspace.id) as SavedRow[])
-      : [];
-
-    const requests = requestRows.map((row) => {
-      const headers = parseHeaders(row.headersJson);
-      const { auth } = decryptAuthConfig(row.authEncrypted);
-      const requiredVariables = extractTemplateVariables(collectRequestStrings(row.url, headers, row.body, auth));
-      return {
-        id: row.id,
-        collectionId: row.collectionId,
-        name: row.name,
-        method: row.method,
-        url: row.url,
-        sortOrder: row.sortOrder,
-        requiredVariables,
-      };
-    });
-
-    const envRows = db
-      .prepare('SELECT id, name, is_active AS isActive FROM environments WHERE owner_user_id=? ORDER BY name COLLATE NOCASE')
-      .all(uid) as Array<{ id: string; name: string; isActive: number }>;
-
-    const environments = envRows.map((env) => {
-      const vars = db
-        .prepare('SELECT key FROM environment_variables WHERE environment_id=? AND enabled=1 ORDER BY sort_order, key')
-        .all(env.id) as Array<{ key: string }>;
-      return {
-        id: env.id,
-        name: env.name,
-        isActive: env.isActive,
-        variableKeys: vars.map((v) => v.key),
-      };
-    });
-
     return c.json({
       ...getRunnerLimits(),
-      collections,
-      requests,
-      environments,
+      ...loadExecutionCatalog(uid),
     });
   });
 
@@ -225,25 +108,9 @@ export function registerRunnerRoutes(api: Hono<{ Variables: { userId: string } }
     }
 
     const uniqueIds = [...new Set(requestIds)];
-    const loadedById = new Map<string, { row: SavedRow; headers: KV[]; auth: ProxyAuthConfig; authDecryptError: boolean }>();
-    for (const id of uniqueIds) {
-      const row = db
-        .prepare(
-          `SELECT r.id, r.collection_id AS collectionId, r.name, r.method, r.url, r.headers_json AS headersJson,
-          r.body, r.allow_private_network AS allowPrivateNetwork, r.auth_encrypted AS authEncrypted, r.sort_order AS sortOrder
-          FROM saved_requests r JOIN workspaces w ON w.id=r.workspace_id
-          WHERE r.id=? AND w.owner_user_id=?`,
-        )
-        .get(id, uid) as SavedRow | undefined;
-      if (!row) return apiError(c, 'Saved request not found.', 404);
-      const decoded = decryptAuthConfig(row.authEncrypted);
-      loadedById.set(id, {
-        row,
-        headers: parseHeaders(row.headersJson),
-        auth: decoded.auth,
-        authDecryptError: Boolean(decoded.authDecryptError),
-      });
-    }
+    const loadedById = loadOwnedSavedRequests(uid, uniqueIds);
+    if (!loadedById) return apiError(c, 'Saved request not found.', 404);
+    const assertionsById = new Map(uniqueIds.map((reqId) => [reqId, loadAssertionsForRequest(reqId)]));
 
     const envMap = loadEnvironmentMap(uid, environmentId);
     const availableKeys = new Set(envMap.keys());
@@ -348,8 +215,11 @@ export function registerRunnerRoutes(api: Hono<{ Variables: { userId: string } }
 
         try {
           const res = await executeProxyRequest(payload, c.req.raw.signal);
+          const assertionResults = evaluateAssertions(assertionsById.get(id) ?? [], res);
+          const assertionFailed = assertionResults.some((a) => !a.passed);
           const isHttpError = res.status >= 400;
-          if (isHttpError) {
+          const stepFailed = isHttpError || assertionFailed;
+          if (stepFailed) {
             failed += 1;
             if (stopOnError) halted = true;
           } else {
@@ -362,7 +232,11 @@ export function registerRunnerRoutes(api: Hono<{ Variables: { userId: string } }
             name: row.name,
             method: row.method,
             url: payload.url,
-            outcome: isHttpError ? 'failed' : 'passed',
+            outcome: stepFailed ? 'failed' : 'passed',
+            ...(assertionResults.length > 0 ? { assertions: assertionResults } : {}),
+            ...(assertionFailed && !isHttpError
+              ? { error: assertionResults.find((a) => !a.passed)?.message ?? 'Assertion failed.' }
+              : {}),
             request: {
               headers: payload.headers ?? {},
               headersRedacted: redactHeaderMap(payload.headers ?? {}),
