@@ -5,6 +5,7 @@ import { Hono } from 'hono';
 import type { Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { cors } from 'hono/cors';
+import { evaluateAssertions, loadAssertionsForRequest, type AssertionResult } from './assertions.js';
 import {
   AuthConfigError,
   AuthUnauthorizedError,
@@ -30,6 +31,7 @@ import { applyMigrations } from './migrations.js';
 import { createDataApi } from './data-api.js';
 import { getUserFeatures, userHasFeature } from './features.js';
 import { handlePublicMockRequest } from './routes/mocks.js';
+import { startMonitorScheduler } from './monitors-scheduler.js';
 import { historyLimit } from './routes/shared.js';
 import {
   checkLoginThrottle,
@@ -225,6 +227,20 @@ app.post(
       const substitutedPayload = substituteRequestPayload({ ...payload, auth: authCheck.auth }, userId);
       const result = await executeProxyRequest(substitutedPayload, c.req.raw.signal);
 
+      let assertions: AssertionResult[] | undefined;
+      const rawSavedId = (payload as { savedRequestId?: unknown }).savedRequestId;
+      const savedRequestId = typeof rawSavedId === 'string' ? rawSavedId.trim() : '';
+      if (savedRequestId) {
+        const owned = db
+          .prepare('SELECT r.id FROM saved_requests r JOIN workspaces w ON w.id=r.workspace_id WHERE r.id=? AND w.owner_user_id=?')
+          .get(savedRequestId, userId);
+        if (owned) {
+          const evaluated = evaluateAssertions(loadAssertionsForRequest(savedRequestId), result);
+          if (evaluated.length > 0) assertions = evaluated;
+        }
+      }
+      const responsePayload = assertions ? { ...result, assertions } : result;
+
       if (c.get('executeViaUiSession')) {
         try {
           const headers = Array.isArray(payload.requestHeaders)
@@ -256,12 +272,12 @@ app.post(
             db.prepare(`DELETE FROM request_history WHERE user_id=? AND id NOT IN
               (SELECT id FROM request_history WHERE user_id=? ORDER BY created_at DESC, rowid DESC LIMIT ?)`).run(userId, userId, historyLimit());
           }).immediate();
-          return c.json({ ...result, historyId }, 200);
+          return c.json({ ...responsePayload, historyId }, 200);
         } catch (historyError) {
           console.error('Could not record request history:', historyError instanceof Error ? historyError.message : 'unknown error');
         }
       }
-      return c.json(result, 200);
+      return c.json(responsePayload, 200);
     } catch (err) {
       if (err instanceof ProxyAbortedError) {
         return c.json({ error: err.message }, 400);
@@ -352,11 +368,14 @@ const server = serve({
   hostname,
 });
 
+const stopMonitorScheduler = startMonitorScheduler();
+
 let shuttingDown = false;
 function shutdown(): void {
   if (shuttingDown) return;
   shuttingDown = true;
   clearInterval(sessionPruner);
+  stopMonitorScheduler();
   server.close(() => closeDatabase());
 }
 process.once('SIGINT', shutdown);

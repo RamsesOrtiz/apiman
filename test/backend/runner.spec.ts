@@ -203,6 +203,22 @@ test.describe('Runner API (v5)', () => {
       expect(iterPayload.totalElapsedMs).toBeGreaterThanOrEqual(iterPayload.totalDelayMs);
       expect(iterElapsed).toBeGreaterThanOrEqual(200);
 
+      // Aborting during a long post-response delay exits promptly.
+      const abortCtrl = new AbortController();
+      const abortStart = Date.now();
+      const abortTimer = setTimeout(() => abortCtrl.abort(), 150);
+      const apiBase = process.env.PLAYWRIGHT_BASE_URL ?? 'http://127.0.0.1:3097';
+      await expect(
+        fetch(`${apiBase}/api/runner/execute`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tokenA}` },
+          body: JSON.stringify({ requestIds: [rOk.id, rOk.id], iterations: 1, delayMs: 5000 }),
+          signal: abortCtrl.signal,
+        }),
+      ).rejects.toThrow();
+      clearTimeout(abortTimer);
+      expect(Date.now() - abortStart).toBeLessThan(1500);
+
       // Audit event logged.
       const auditRes = await request.get('/api/admin/audit?action=runner.executed&limit=10', { headers: adminHeaders });
       const audit = (await auditRes.json()) as { items: Array<{ actorUserId: string | null; action: string }> };

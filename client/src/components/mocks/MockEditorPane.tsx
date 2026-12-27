@@ -23,6 +23,7 @@ export function MockEditorPane({
   error,
   statusMsg,
   curlCopied,
+  hasWorkbench,
   onChangeDraft,
   onOpenImportCurl,
   onCopyCurl,
@@ -40,6 +41,7 @@ export function MockEditorPane({
   error: string;
   statusMsg: string;
   curlCopied: boolean;
+  hasWorkbench: boolean;
   onChangeDraft: (updater: (prev: MockDraft) => MockDraft) => void;
   onOpenImportCurl: () => void;
   onCopyCurl: () => void;
@@ -77,9 +79,17 @@ export function MockEditorPane({
           <button
             type="button"
             className="secondary-button !min-h-[28px] !px-2.5 text-xs"
-            disabled={!selectedId || !draft.isActive}
+            disabled={!hasWorkbench || !selectedId || !draft.isActive}
             onClick={onTestInWorkbench}
-            title={!selectedId ? 'Save mock first' : !draft.isActive ? 'Activate mock to test it' : 'Open mock URL in Workbench'}
+            title={
+              !hasWorkbench
+                ? 'Workbench feature is disabled for your account'
+                : !selectedId
+                  ? 'Save mock first'
+                  : !draft.isActive
+                    ? 'Activate mock to test it'
+                    : 'Open mock URL in Workbench'
+            }
           >
             <Play size={12} aria-hidden="true" /> Test in Workbench
           </button>

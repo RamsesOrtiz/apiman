@@ -19,9 +19,11 @@ const UI_HEADERS = { 'X-Apiman-Client': 'local-ui' } as const;
 
 export function MocksView({
   active,
+  hasWorkbench,
   onTestInWorkbench,
 }: {
   active: boolean;
+  hasWorkbench: boolean;
   onTestInWorkbench: (method: HttpMethod, url: string) => void;
 }) {
   const [mocks, setMocks] = useState<MockEndpoint[]>([]);
@@ -246,7 +248,8 @@ export function MocksView({
           onChangeDraft={setDraft}
           onOpenImportCurl={() => setImportCurlOpen(true)}
           onCopyCurl={() => void copyCurl()}
-          onTestInWorkbench={() => onTestInWorkbench(draft.method, previewUrl)}
+          hasWorkbench={hasWorkbench}
+          onTestInWorkbench={() => { if (hasWorkbench) onTestInWorkbench(draft.method, previewUrl); }}
           onSave={() => void saveMock()}
         />
       </div>

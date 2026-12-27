@@ -9,6 +9,7 @@
     "dev:client": "npm --prefix client run dev",
     "build": "npm --prefix server run build && npm --prefix client run build",
     "typecheck": "npm --prefix server run typecheck && npm --prefix client run typecheck",
+    "test:unit": "npm --prefix server run build && node --test \"test/unit/*.test.ts\"",
     "test:api": "npm --prefix server run build && node test/run-playwright.mjs api",
     "pretest:ui": "node test/ui/clean-db.mjs",
     "test:ui": "node test/run-playwright.mjs ui",

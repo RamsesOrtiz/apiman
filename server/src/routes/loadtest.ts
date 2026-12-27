@@ -2,18 +2,24 @@ import crypto from 'node:crypto';
 import type { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { stream } from 'hono/streaming';
+import { evaluateAssertions, loadAssertionsForRequest, type AssertionRule } from '../assertions.js';
 import { writeAudit } from '../auth.js';
 import {
   applyEnvironmentToPayload,
-  decryptAuthConfig,
-  extractTemplateVariables,
   findMissingVariables,
   loadEnvironmentMap,
 } from '../auth-config.js';
 import { db } from '../db.js';
 import { requireFeature } from '../features.js';
 import { ProxyAbortedError, executeProxyRequest } from '../proxy.js';
-import type { ExecuteRequest, HttpMethod, ProxyAuthConfig } from '../types.js';
+import type { ExecuteRequest } from '../types.js';
+import {
+  collectRequestStrings,
+  headersRecordFromKv,
+  loadExecutionCatalog,
+  loadOwnedSavedRequests,
+  sleepWithSignal,
+} from './execution-shared.js';
 import {
   apiError,
   isPlainObject,
@@ -24,21 +30,7 @@ import {
   loadtestMaxVus,
   loadtestMinDelayMs,
   parseBody,
-  type KV,
 } from './shared.js';
-
-interface SavedRow {
-  id: string;
-  collectionId: string | null;
-  name: string;
-  method: HttpMethod;
-  url: string;
-  headersJson: string;
-  body: string;
-  allowPrivateNetwork: number;
-  authEncrypted: string | null;
-  sortOrder: number;
-}
 
 interface BucketStats {
   second: number;
@@ -55,46 +47,7 @@ const MAX_LATENCY_SAMPLES = 1000;
 const MAX_THINK_DELAY_MS = 5000;
 const activeLoadTests = new Set<string>();
 
-function parseHeaders(headersJson: string): KV[] {
-  try {
-    const parsed: unknown = JSON.parse(headersJson);
-    if (Array.isArray(parsed)) {
-      return parsed.filter(
-        (row): row is KV =>
-          isPlainObject(row) &&
-          typeof row.key === 'string' &&
-          typeof row.value === 'string' &&
-          typeof row.enabled === 'boolean',
-      );
-    }
-  } catch {
-    /* ignore malformed stored JSON */
-  }
-  return [];
-}
-
-function collectRequestStrings(url: string, headers: KV[], body: string, auth: ProxyAuthConfig): string[] {
-  const strings: string[] = [url, body];
-  for (const row of headers) {
-    if (row.enabled) strings.push(row.key, row.value);
-  }
-  if (auth.type === 'bearer') strings.push(auth.token);
-  else if (auth.type === 'basic') strings.push(auth.username, auth.password);
-  else if (auth.type === 'api-key') strings.push(auth.headerName, auth.value);
-  return strings;
-}
-
-function headersRecordFromKv(headers: KV[]): Record<string, string> {
-  const result: Record<string, string> = {};
-  for (const row of headers) {
-    if (row.enabled && row.key.trim()) {
-      result[row.key.trim()] = row.value;
-    }
-  }
-  return result;
-}
-
-function isMockTargetUrl(rawUrl: string): boolean {
+export function isMockTargetUrl(rawUrl: string): boolean {
   const trimmed = rawUrl.trim();
   if (!trimmed) return false;
   try {
@@ -107,13 +60,13 @@ function isMockTargetUrl(rawUrl: string): boolean {
   }
 }
 
-function percentile(sorted: number[], p: number): number {
+export function percentile(sorted: number[], p: number): number {
   if (sorted.length === 0) return 0;
   const idx = Math.min(sorted.length - 1, Math.max(0, Math.ceil((p / 100) * sorted.length) - 1));
   return Math.round(sorted[idx]! * 100) / 100;
 }
 
-function summarizeLatencies(samples: number[]) {
+export function summarizeLatencies(samples: number[]) {
   if (samples.length === 0) {
     return { min: 0, avg: 0, p50: 0, p95: 0, p99: 0, max: 0 };
   }
@@ -127,22 +80,6 @@ function summarizeLatencies(samples: number[]) {
     p99: percentile(sorted, 99),
     max: Math.round(sorted[sorted.length - 1]! * 100) / 100,
   };
-}
-
-function sleepWithSignal(ms: number, signal?: AbortSignal): Promise<boolean> {
-  if (ms <= 0) return Promise.resolve(!signal?.aborted);
-  if (signal?.aborted) return Promise.resolve(false);
-  return new Promise((resolve) => {
-    const onAbort = () => {
-      clearTimeout(timer);
-      resolve(false);
-    };
-    const timer = setTimeout(() => {
-      signal?.removeEventListener('abort', onAbort);
-      resolve(true);
-    }, ms);
-    signal?.addEventListener('abort', onAbort, { once: true });
-  });
 }
 
 function getLoadTestLimits() {
@@ -163,62 +100,9 @@ export function registerLoadTestRoutes(api: Hono<{ Variables: { userId: string }
 
   api.get('/loadtest/catalog', (c) => {
     const uid = c.get('userId');
-    const workspace = db
-      .prepare('SELECT id FROM workspaces WHERE owner_user_id=? ORDER BY is_default DESC, created_at LIMIT 1')
-      .get(uid) as { id: string } | undefined;
-
-    const collections = workspace
-      ? (db
-          .prepare('SELECT id, name, sort_order AS sortOrder FROM collections WHERE workspace_id=? ORDER BY sort_order, name')
-          .all(workspace.id) as Array<{ id: string; name: string; sortOrder: number }>)
-      : [];
-
-    const requestRows = workspace
-      ? (db
-          .prepare(
-            `SELECT id, collection_id AS collectionId, name, method, url, headers_json AS headersJson,
-            body, allow_private_network AS allowPrivateNetwork, auth_encrypted AS authEncrypted, sort_order AS sortOrder
-            FROM saved_requests WHERE workspace_id=? ORDER BY sort_order, name`,
-          )
-          .all(workspace.id) as SavedRow[])
-      : [];
-
-    const requests = requestRows.map((row) => {
-      const headers = parseHeaders(row.headersJson);
-      const { auth } = decryptAuthConfig(row.authEncrypted);
-      const requiredVariables = extractTemplateVariables(collectRequestStrings(row.url, headers, row.body, auth));
-      return {
-        id: row.id,
-        collectionId: row.collectionId,
-        name: row.name,
-        method: row.method,
-        url: row.url,
-        sortOrder: row.sortOrder,
-        requiredVariables,
-      };
-    });
-
-    const envRows = db
-      .prepare('SELECT id, name, is_active AS isActive FROM environments WHERE owner_user_id=? ORDER BY name COLLATE NOCASE')
-      .all(uid) as Array<{ id: string; name: string; isActive: number }>;
-
-    const environments = envRows.map((env) => {
-      const vars = db
-        .prepare('SELECT key FROM environment_variables WHERE environment_id=? AND enabled=1 ORDER BY sort_order, key')
-        .all(env.id) as Array<{ key: string }>;
-      return {
-        id: env.id,
-        name: env.name,
-        isActive: env.isActive,
-        variableKeys: vars.map((v) => v.key),
-      };
-    });
-
     return c.json({
       ...getLoadTestLimits(),
-      collections,
-      requests,
-      environments,
+      ...loadExecutionCatalog(uid),
     });
   });
 
@@ -273,25 +157,8 @@ export function registerLoadTestRoutes(api: Hono<{ Variables: { userId: string }
     }
 
     const uniqueIds = [...new Set(requestIds)];
-    const loadedById = new Map<string, { row: SavedRow; headers: KV[]; auth: ProxyAuthConfig; authDecryptError: boolean }>();
-    for (const id of uniqueIds) {
-      const row = db
-        .prepare(
-          `SELECT r.id, r.collection_id AS collectionId, r.name, r.method, r.url, r.headers_json AS headersJson,
-          r.body, r.allow_private_network AS allowPrivateNetwork, r.auth_encrypted AS authEncrypted, r.sort_order AS sortOrder
-          FROM saved_requests r JOIN workspaces w ON w.id=r.workspace_id
-          WHERE r.id=? AND w.owner_user_id=?`,
-        )
-        .get(id, uid) as SavedRow | undefined;
-      if (!row) return apiError(c, 'Saved request not found.', 404);
-      const decoded = decryptAuthConfig(row.authEncrypted);
-      loadedById.set(id, {
-        row,
-        headers: parseHeaders(row.headersJson),
-        auth: decoded.auth,
-        authDecryptError: Boolean(decoded.authDecryptError),
-      });
-    }
+    const loadedById = loadOwnedSavedRequests(uid, uniqueIds);
+    if (!loadedById) return apiError(c, 'Saved request not found.', 404);
 
     const envMap = loadEnvironmentMap(uid, environmentId);
     const availableKeys = new Set(envMap.keys());
@@ -321,7 +188,8 @@ export function registerLoadTestRoutes(api: Hono<{ Variables: { userId: string }
     }
 
     // Prepare resolved payloads and Pre-flight 2: block local /api/mock/* targets.
-    const targets: Array<{ requestId: string; name: string; payload: ExecuteRequest; authDecryptError: boolean }> = [];
+    const assertionsById = new Map(uniqueIds.map((reqId) => [reqId, loadAssertionsForRequest(reqId)]));
+    const targets: Array<{ requestId: string; name: string; payload: ExecuteRequest; authDecryptError: boolean; assertions: AssertionRule[] }> = [];
     const blockedMocks: Array<{ index: number; requestId: string; name: string }> = [];
     for (let index = 0; index < requestIds.length; index += 1) {
       const id = requestIds[index]!;
@@ -340,7 +208,13 @@ export function registerLoadTestRoutes(api: Hono<{ Variables: { userId: string }
       if (isMockTargetUrl(loaded.row.url) || isMockTargetUrl(payload.url)) {
         blockedMocks.push({ index, requestId: id, name: loaded.row.name });
       }
-      targets.push({ requestId: id, name: loaded.row.name, payload, authDecryptError: loaded.authDecryptError });
+      targets.push({
+        requestId: id,
+        name: loaded.row.name,
+        payload,
+        authDecryptError: loaded.authDecryptError,
+        assertions: assertionsById.get(id) ?? [],
+      });
     }
     if (blockedMocks.length > 0) {
       c.header('Cache-Control', 'no-store');
@@ -471,7 +345,9 @@ export function registerLoadTestRoutes(api: Hono<{ Variables: { userId: string }
                 bucketRequests += 1;
                 bucketLatencies.push(elapsed);
                 recordSample(elapsed);
-                if (res.status >= 400) {
+                const assertionFailed =
+                  target.assertions.length > 0 && evaluateAssertions(target.assertions, res).some((a) => !a.passed);
+                if (res.status >= 400 || assertionFailed) {
                   failed += 1;
                   bucketFailed += 1;
                 } else {

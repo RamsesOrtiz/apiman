@@ -1,4 +1,4 @@
-import { Check, Copy, FilePlus2, Globe, ShieldCheck, Terminal } from 'lucide-react';
+import { Check, CheckCircle2, Copy, FilePlus2, Globe, ShieldCheck, Terminal } from 'lucide-react';
 import type { EnvironmentSummary } from '../types';
 import { PrivateNetworkControl } from './ui';
 
@@ -17,6 +17,7 @@ export function RequestToolbar({
   saveBusy,
   saveTitle,
   isUpdate,
+  onOpenAssertions,
   hasUnsavedChanges,
   allowPrivateNetwork,
   onAllowPrivateNetworkChange,
@@ -34,6 +35,7 @@ export function RequestToolbar({
   saveBusy: boolean;
   saveTitle: string;
   isUpdate: boolean;
+  onOpenAssertions?: () => void;
   hasUnsavedChanges: boolean;
   allowPrivateNetwork: boolean;
   onAllowPrivateNetworkChange: (allowed: boolean) => void;
@@ -79,6 +81,17 @@ export function RequestToolbar({
         <button type="button" className="secondary-button" onClick={onNewRequest}>
           <FilePlus2 size={16} aria-hidden="true" /> <span>New<span className="sr-only sm:not-sr-only"> request</span></span>
         </button>
+        {isUpdate && onOpenAssertions && (
+          <button
+            type="button"
+            className="secondary-button"
+            onClick={onOpenAssertions}
+            title="Configure declarative assertions for this saved request"
+          >
+            <CheckCircle2 size={15} aria-hidden="true" className="text-emerald-300" />
+            <span className="hidden sm:inline">Assertions</span>
+          </button>
+        )}
         <button type="button" className="secondary-button" disabled={!canSave} onClick={onSave} aria-keyshortcuts="Control+S Meta+S" title={saveTitle}>
           {saveBusy ? <span className="spinner !h-3.5 !w-3.5" aria-hidden="true" /> : <Check size={16} aria-hidden="true" />} <span>{isUpdate ? 'Update' : 'Save'}</span>
           {hasUnsavedChanges && <span className="ml-0.5 h-1.5 w-1.5 rounded-full bg-amber-300" aria-label="Unsaved changes" />}

@@ -2,7 +2,7 @@
 
 APIman is a local API request workbench with a React/Vite frontend and an authenticated Hono/Node.js proxy. User-configured target requests go through the local backend; the browser does not call those targets directly.
 
-> **Status:** v7 MVP complete (SQLite schema v10, Runner iterations & delay, **Load Test**, **Support Tickets**; `npm run test:api -- --workers=3`: 38 passed, `npm run test:ui -- --workers=3`: 41/42 + `runner-view.spec.ts` 1 passed). See [v7-mvp-plan.md](plans/v7-mvp-plan.md), [test/README.md](test/README.md), and [PROGRESS.md](plans/PROGRESS.md).
+> **Status:** v8 MVP complete (SQLite schema v14, **Declarative Assertions**, **Response Snapshots**, **Local Health Monitors**, **`SOAP / XML` & WSDL Importer**, `node:test` unit suite; `test:unit`: 18 passed, `test:api -- --workers=3`: 42 passed, `test:ui -- --workers=3`: 48 passed). See [v8-mvp-plan.md](plans/v8-mvp-plan.md), [test/README.md](test/README.md), and [PROGRESS.md](plans/PROGRESS.md).
 
 ## Features
 
@@ -19,6 +19,10 @@ APIman is a local API request workbench with a React/Vite frontend and an authen
 - Batch-execute saved collections in the **Runner** view (collection/request checkboxes, in-memory queue with **up/down sort arrows** & **Duplicate**, missing `{{var}}` blocking, **Iterations** `APIMAN_RUNNER_MAX_ITERATIONS` default `10`, post-response **Base delay** `APIMAN_RUNNER_MAX_DELAY_MS`, total execution cap `APIMAN_RUNNER_MAX_TOTAL_EXECUTIONS`, `APIMAN_RUNNER_MAX_REQUESTS` limit default `10`, sequential execution with **Stop on first error** default, total elapsed time display, collapsed one-line summaries expandable to details, `Iter #` pills, **Reset**, no history recording, and redacted JSON export).
 - Run bounded parallel performance tests in the **Load Test** view (reuses Runner queue selector, configurable virtual users `APIMAN_LOADTEST_MAX_VUS`, duration `APIMAN_LOADTEST_MAX_DURATION_SEC`, think delay `APIMAN_LOADTEST_MIN_DELAY_MS`, max targets `APIMAN_LOADTEST_MAX_REQUESTS`, live **NDJSON** telemetry streaming, empty baseline & live-animated inline **SVG** timeline graph, **strictly blocks `/api/mock/*` targets**, single-flight `409` guard, no history recording, and JSON summary export with resolved target URLs).
 - Communicate with administrators via **Support Tickets** in the account menu (available to **all authenticated users** regardless of `workbench` access; text-only `title` + `4,000`-char `message`, open cap `APIMAN_TICKETS_MAX_OPEN_PER_USER=5`, transactional **10-message auto-close** as `closed_unsolved`, admin status updates with status message & **soft delete** hidden from users / read-only `Deleted` for admins, and unread notification badges over the profile menu).
+- Configure **Declarative Request Assertions** (zero-`eval` rules for `status`, `timeMs`, `header`, `bodyContains`, and prototype-pollution-safe `jsonPath`; up to 20 rules/request, dirty-state Save guard; evaluated server-side in **Workbench** with collapsible `X/Y assert` dropdown, **Runner**, **Load Test**, and **Monitors**).
+- Capture **Response Snapshots** on saved requests (redacted sensitive headers, cap 10/request) and open **Diff vs Baseline** in **Compare** with one click.
+- Schedule **Local Health Monitors** (session-gated watchlist active only while logged in, `/api/mock/*` blocked, `APIMAN_MONITORS_MAX_PER_USER=5`, `APIMAN_MONITORS_MIN_INTERVAL_SEC=60`, create/edit with dirty guard, 10s visible-tab polling, inline SVG latency sparkline, and 100-run history).
+- Build **`SOAP / XML`** requests (`GET`/`POST`, `@codemirror/lang-xml` syntax highlighting, Format XML, `SOAPAction` helper, **Save to Workbench**) and inspect/import operations from WSDL URLs through a proxy-first, SSRF-safe, **XXE-safe** WSDL parser.
 - Resize the desktop **History / Saved** sidebar in-session (`220px–520px`, default `280px`, drag handle + `ArrowLeft`/`ArrowRight`/`Home`/`End` keyboard support, no persistence).
 - Change your own password from the account menu (verifies current password, bumps `auth_version`, and revokes all other sessions and bearer tokens).
 - Admin tools: manage users (add, **Filter** by name/username/role, disable, update roles, reset passwords with confirmation banner, delete — with self-modification/last-admin guardrails), configure extensible **Feature Access** (`Workbench`, `Runner`, `Load Test`, `API Mock`, `Compare`, `Web Token` — enforced server-side with immediate session revocation on downgrade; **convention:** new features default to enabled for all users unless explicitly opted out), and inspect the read-only, paginated **Audit log** with action filtering.
@@ -69,6 +73,10 @@ The default database is `db/apiman.db`; `APIMAN_DB_PATH` can select another path
 - `008_api_mocks.sql` — creates `mock_endpoints` (unique `(owner_user_id, method, name COLLATE NOCASE)`) and backfills the `'mocks'` feature key for all existing users.
 - `009_loadtest_feature.sql` — backfills the `'loadtest'` feature key for all existing users.
 - `010_support_tickets.sql` — creates `support_tickets` (with soft-delete `'deleted'` status), `ticket_messages`, and `ticket_reads` tables.
+- `011_request_assertions.sql` — creates `request_assertions` table (declarative zero-`eval` rules per saved request).
+- `012_response_snapshots.sql` — creates `response_snapshots` table (baseline snapshots with redacted headers).
+- `013_monitors.sql` — creates `monitors` and `monitor_runs` tables and backfills the `'monitors'` feature key.
+- `014_soap_feature.sql` — backfills the `'soap'` feature key for all existing users.
 
 Before an upgrade migration, APIman creates a backup in `db/backups/` and keeps the latest five.
 
@@ -104,6 +112,7 @@ The database and its backups may contain API keys, authorization headers, reques
 | `npm run dev:client` | Start only the client |
 | `npm run typecheck` | Type-check server and client |
 | `npm run build` | Build server and client |
+| `npm run test:unit` | Run Node 24 built-in `node:test` pure-utility unit tests (`test/unit/`) |
 | `npm run test:api` | Run the isolated Playwright API suite (required for server changes) |
 | `npm run test:ui` | Run the isolated Playwright Chromium UI suite |
 | `npm run test:all` | Run both API and UI Playwright suites |
@@ -118,6 +127,7 @@ To enable the staged-file safety hook in this checkout, run `git config core.hoo
 ## Project plans and progress
 
 - [Progress and resume index](plans/PROGRESS.md)
+- [v8 MVP plan](plans/v8-mvp-plan.md)
 - [v7 MVP plan](plans/v7-mvp-plan.md)
 - [v6 MVP plan](plans/v6-mvp-plan.md)
 - [v5 MVP plan](plans/v5-mvp-plan.md)

@@ -2,6 +2,14 @@ import crypto from 'node:crypto';
 import process from 'node:process';
 import type { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
+import {
+  ASSERTION_OPERATORS,
+  ASSERTION_TARGETS,
+  MAX_ASSERTIONS_PER_REQUEST,
+  loadAssertionsForRequest,
+  type AssertionOperator,
+  type AssertionTarget,
+} from '../assertions.js';
 import { writeAudit } from '../auth.js';
 import { decryptAuthConfig, encryptAuthConfig, redactAuthConfig, validateAuthConfig } from '../auth-config.js';
 import { db } from '../db.js';
@@ -506,5 +514,91 @@ export function registerSavedRoutes(api: Hono<{ Variables: { userId: string } }>
     }).immediate();
 
     return c.json({ ok: true, collectionsCreated: createdCollections, requestsImported: validRequests.length }, 201);
+  });
+
+  api.get('/requests/:id/assertions', (c) => {
+    const uid = c.get('userId');
+    const id = c.req.param('id');
+    const owned = db
+      .prepare('SELECT r.id FROM saved_requests r JOIN workspaces w ON w.id=r.workspace_id WHERE r.id=? AND w.owner_user_id=?')
+      .get(id, uid);
+    if (!owned) return apiError(c, 'Saved request not found.', 404);
+    return c.json({ items: loadAssertionsForRequest(id), maxAssertions: MAX_ASSERTIONS_PER_REQUEST });
+  });
+
+  api.put('/requests/:id/assertions', bodyLimit({ maxSize: 32 * 1024 }), async (c) => {
+    const uid = c.get('userId');
+    const id = c.req.param('id');
+    const owned = db
+      .prepare('SELECT r.id FROM saved_requests r JOIN workspaces w ON w.id=r.workspace_id WHERE r.id=? AND w.owner_user_id=?')
+      .get(id, uid);
+    if (!owned) return apiError(c, 'Saved request not found.', 404);
+
+    const body = await parseBody(c);
+    if (!isPlainObject(body) || !Array.isArray(body.assertions)) {
+      return apiError(c, 'assertions must be an array.');
+    }
+    if (body.assertions.length > MAX_ASSERTIONS_PER_REQUEST) {
+      return apiError(c, `Maximum of ${MAX_ASSERTIONS_PER_REQUEST} assertions per request.`);
+    }
+
+    const sanitized: Array<{
+      id: string;
+      target: AssertionTarget;
+      property: string | null;
+      operator: AssertionOperator;
+      expected: string | null;
+      enabled: number;
+      sortOrder: number;
+    }> = [];
+
+    for (let i = 0; i < body.assertions.length; i += 1) {
+      const raw = body.assertions[i];
+      if (!isPlainObject(raw)) return apiError(c, 'Each assertion must be an object.');
+      if (typeof raw.target !== 'string' || !ASSERTION_TARGETS.has(raw.target as AssertionTarget)) {
+        return apiError(c, 'Invalid assertion target.');
+      }
+      if (typeof raw.operator !== 'string' || !ASSERTION_OPERATORS.has(raw.operator as AssertionOperator)) {
+        return apiError(c, 'Invalid assertion operator.');
+      }
+      const target = raw.target as AssertionTarget;
+      const operator = raw.operator as AssertionOperator;
+      const property = typeof raw.property === 'string' && raw.property.trim() ? raw.property.trim() : null;
+      const expected = typeof raw.expected === 'string' ? raw.expected : raw.expected === null || raw.expected === undefined ? null : String(raw.expected);
+      const enabled = raw.enabled === false ? 0 : 1;
+
+      if ((target === 'header' || target === 'jsonPath') && !property) {
+        return apiError(c, `Assertion property is required for target "${target}".`);
+      }
+      if (property && property.length > 200) {
+        return apiError(c, 'Assertion property must be at most 200 characters.');
+      }
+      if (expected && expected.length > 1000) {
+        return apiError(c, 'Assertion expected value must be at most 1000 characters.');
+      }
+      sanitized.push({
+        id: typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim().slice(0, 64) : crypto.randomUUID(),
+        target,
+        property,
+        operator,
+        expected,
+        enabled,
+        sortOrder: i,
+      });
+    }
+
+    const now = new Date().toISOString();
+    db.transaction(() => {
+      db.prepare('DELETE FROM request_assertions WHERE request_id = ?').run(id);
+      const insert = db.prepare(
+        `INSERT INTO request_assertions (id, request_id, target, property, operator, expected, enabled, sort_order, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      );
+      for (const row of sanitized) {
+        insert.run(row.id, id, row.target, row.property, row.operator, row.expected, row.enabled, row.sortOrder, now);
+      }
+    }).immediate();
+
+    return c.json({ items: loadAssertionsForRequest(id), maxAssertions: MAX_ASSERTIONS_PER_REQUEST });
   });
 }

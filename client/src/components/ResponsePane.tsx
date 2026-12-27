@@ -3,7 +3,10 @@ import CodeMirror, { type ReactCodeMirrorRef } from '@uiw/react-codemirror';
 import { json } from '@codemirror/lang-json';
 import {
   Braces,
+  Camera,
   Check,
+  ChevronDown,
+  ChevronRight,
   Copy,
   Download,
   GitCompareArrows,
@@ -23,15 +26,43 @@ const JSON_SEARCH_WRAP_EXT = [json(), editorSearchExtension, lineWrappingExtensi
 const TEXT_SEARCH_EXT = [editorSearchExtension];
 const TEXT_SEARCH_WRAP_EXT = [editorSearchExtension, lineWrappingExtension];
 
-function ResponseMeta({ response }: { response: ProxyResponse }) {
+function ResponseMeta({
+  response,
+  assertionsExpanded,
+  onToggleAssertions,
+}: {
+  response: ProxyResponse;
+  assertionsExpanded: boolean;
+  onToggleAssertions: () => void;
+}) {
   const meta = statusMeta(response.status);
   const contentType = response.headers['content-type']?.split(';')[0];
+  const assertResults = response.assertions ?? [];
+  const passedCount = assertResults.filter((a) => a.passed).length;
+  const allPassed = assertResults.length > 0 && passedCount === assertResults.length;
   return (
     <div className="response-meta flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1.5 px-3 py-2 text-sm">
       <span className={`inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 font-semibold ring-1 ${meta.className}`}>
         {response.status} {response.statusText}
         <span className="sr-only">({meta.label})</span>
       </span>
+      {assertResults.length > 0 && (
+        <button
+          type="button"
+          aria-expanded={assertionsExpanded}
+          aria-controls="response-assertions-list"
+          onClick={onToggleAssertions}
+          className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-semibold ring-1 transition hover:brightness-110 ${
+            allPassed
+              ? 'bg-emerald-500/15 text-emerald-200 ring-emerald-400/30'
+              : 'bg-rose-500/15 text-rose-200 ring-rose-400/30'
+          }`}
+          title={assertionsExpanded ? 'Collapse assertion results' : 'Expand assertion results'}
+        >
+          {assertionsExpanded ? <ChevronDown size={13} aria-hidden="true" /> : <ChevronRight size={13} aria-hidden="true" />}
+          {passedCount}/{assertResults.length} assert
+        </button>
+      )}
       <span className="text-slate-400">Time <span className="font-medium text-slate-100">{response.timeMs} ms</span></span>
       <span className="text-slate-400">Size <span className="font-medium text-slate-100">{formatSize(response.sizeBytes)}</span></span>
       {contentType && <span className="min-w-0 truncate text-slate-400">Type <span className="font-medium text-slate-100">{contentType}</span></span>}
@@ -50,6 +81,7 @@ export function ResponsePane({
   selectedHistoryTruncated,
   onTabChange,
   onCompare,
+  onOpenSnapshots,
   onDownload,
   onCopy,
   onClear,
@@ -64,6 +96,7 @@ export function ResponsePane({
   selectedHistoryTruncated: boolean;
   onTabChange: (tab: ResponseTab) => void;
   onCompare: () => void;
+  onOpenSnapshots?: () => void;
   onDownload: () => void;
   onCopy: () => void;
   onClear: () => void;
@@ -71,6 +104,7 @@ export function ResponsePane({
   const editorRef = useRef<ReactCodeMirrorRef | null>(null);
   const [wrapLines, setWrapLines] = useState(false);
   const [showRaw, setShowRaw] = useState(false);
+  const [assertionsExpanded, setAssertionsExpanded] = useState(false);
 
   const isJson = useMemo(
     () => (response ? isJsonPayload(response.body, response.headers['content-type']) : false),
@@ -103,30 +137,36 @@ export function ResponsePane({
           <div className="flex items-center gap-1">
             {response && responseTab === 'Body' && (
               <>
-                <button type="button" onClick={() => openEditorSearch(editorRef, false)} disabled={!displayedBody.length} className="ghost-button" aria-label="Find in response body" aria-keyshortcuts="Control+F Meta+F" title={`Find (${isMac ? '⌘F' : 'Ctrl+F'})`}>
+                <button type="button" onClick={() => openEditorSearch(editorRef, false)} disabled={!displayedBody.length} className="ghost-button !px-2" aria-label="Find in response body" aria-keyshortcuts="Control+F Meta+F" title={`Find (${isMac ? '⌘F' : 'Ctrl+F'})`}>
                   <Search size={15} aria-hidden="true" />
-                  <span className="hidden sm:inline">Find</span>
+                  <span className="hidden xl:inline">Find</span>
                 </button>
-                <button type="button" aria-pressed={wrapLines} onClick={() => setWrapLines((current) => !current)} className={`ghost-button ${wrapLines ? 'bg-white/10 text-white' : ''}`} aria-label="Toggle response word wrap" title="Toggle word wrap">
+                <button type="button" aria-pressed={wrapLines} onClick={() => setWrapLines((current) => !current)} className={`ghost-button !px-2 ${wrapLines ? 'bg-white/10 text-white' : ''}`} aria-label="Toggle response word wrap" title="Toggle word wrap">
                   <WrapText size={15} aria-hidden="true" />
-                  <span className="hidden md:inline">Wrap</span>
+                  <span className="hidden xl:inline">Wrap</span>
                 </button>
                 {isJson && (
-                  <button type="button" aria-pressed={showRaw} onClick={() => setShowRaw((current) => !current)} className="ghost-button" aria-label={showRaw ? 'Show pretty response' : 'Show raw response'} title={showRaw ? 'Switch to pretty-printed JSON' : 'Switch to raw response body'}>
+                  <button type="button" aria-pressed={showRaw} onClick={() => setShowRaw((current) => !current)} className="ghost-button !px-2" aria-label={showRaw ? 'Show pretty response' : 'Show raw response'} title={showRaw ? 'Switch to pretty-printed JSON' : 'Switch to raw response body'}>
                     {showRaw ? 'Pretty' : 'Raw'}
                   </button>
                 )}
-                <button type="button" onClick={onCompare} className="ghost-button" aria-label="Compare response body">
+                <button type="button" onClick={onCompare} className="ghost-button !px-2" aria-label="Compare response body" title="Compare response body">
                   <GitCompareArrows size={16} aria-hidden="true" />
-                  <span className="hidden sm:inline">Compare</span>
+                  <span className="hidden xl:inline">Compare</span>
                 </button>
-                <button type="button" onClick={onDownload} className="ghost-button" aria-label="Download response body">
+                {onOpenSnapshots && (
+                  <button type="button" onClick={onOpenSnapshots} className="ghost-button !px-2" aria-label="Response snapshots" title="Save or diff against baseline snapshots">
+                    <Camera size={15} aria-hidden="true" />
+                    <span className="hidden 2xl:inline">Snapshots</span>
+                  </button>
+                )}
+                <button type="button" onClick={onDownload} className="ghost-button !px-2" aria-label="Download response body" title="Download response body">
                   <Download size={16} aria-hidden="true" />
-                  <span className="hidden sm:inline">Download</span>
+                  <span className="hidden xl:inline">Download</span>
                 </button>
-                <button type="button" onClick={onCopy} className="ghost-button" aria-label="Copy response body">
+                <button type="button" onClick={onCopy} className="ghost-button !px-2" aria-label="Copy response body" title="Copy response body">
                   {copied ? <Check size={16} aria-hidden="true" /> : <Copy size={16} aria-hidden="true" />}
-                  {copied ? 'Copied' : 'Copy'}
+                  <span className="hidden xl:inline">{copied ? 'Copied' : 'Copy'}</span>
                 </button>
               </>
             )}
@@ -149,7 +189,31 @@ export function ResponsePane({
         </div>
       ) : response ? (
         <>
-          <ResponseMeta response={response} />
+          <ResponseMeta
+            response={response}
+            assertionsExpanded={assertionsExpanded}
+            onToggleAssertions={() => setAssertionsExpanded((current) => !current)}
+          />
+          {assertionsExpanded && response.assertions && response.assertions.length > 0 && (
+            <ul
+              id="response-assertions-list"
+              aria-label="Assertion results"
+              className="max-h-[160px] shrink-0 space-y-1 overflow-y-auto border-b border-white/10 bg-[var(--surface-inset)] px-3 py-2"
+            >
+              {response.assertions.map((a) => (
+                <li
+                  key={a.id}
+                  className={`rounded border px-2 py-1 font-mono text-[11px] ${
+                    a.passed
+                      ? 'border-emerald-400/25 bg-emerald-500/10 text-emerald-200'
+                      : 'border-rose-400/30 bg-rose-500/10 text-rose-200'
+                  }`}
+                >
+                  {a.message}
+                </li>
+              ))}
+            </ul>
+          )}
           {responseTab === 'Body' ? (
             <div role="tabpanel" id="response-panel-Body" aria-labelledby="response-tab-Body" className="flex min-h-0 flex-1 flex-col">
               {selectedHistoryTruncated && <p role="status" className="border-b border-amber-300/20 bg-amber-400/10 px-3 py-2 text-xs text-amber-100">Response body truncated in history.</p>}

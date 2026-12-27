@@ -70,10 +70,14 @@ function DiffColumn({ title, lines }: { title: string; lines: DiffLine[] }) {
 
 export function CompareView({
   incomingLeft,
+  incomingRight,
   onConsumeIncomingLeft,
+  onConsumeIncomingRight,
 }: {
   incomingLeft: string | null;
+  incomingRight?: string | null;
   onConsumeIncomingLeft: () => void;
+  onConsumeIncomingRight?: () => void;
 }) {
   const leftEditorRef = useRef<ReactCodeMirrorRef | null>(null);
   const rightEditorRef = useRef<ReactCodeMirrorRef | null>(null);
@@ -93,6 +97,15 @@ export function CompareView({
       onConsumeIncomingLeft();
     }
   }, [incomingLeft, onConsumeIncomingLeft]);
+
+  useEffect(() => {
+    if (incomingRight !== undefined && incomingRight !== null) {
+      setRightText(incomingRight);
+      setDiff(null);
+      setWarning('');
+      onConsumeIncomingRight?.();
+    }
+  }, [incomingRight, onConsumeIncomingRight]);
 
   function runCompare() {
     setWarning('');

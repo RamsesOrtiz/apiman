@@ -129,6 +129,11 @@ test.describe('Support Tickets API (v7)', () => {
       expect((await request.get(`/api/tickets/${ticketId}`, { headers: headersA })).status()).toBe(404);
       const userAList = (await (await request.get('/api/tickets', { headers: headersA })).json()) as { items: Array<{ id: string }> };
       expect(userAList.items.some((t) => t.id === ticketId)).toBe(false);
+      // ?status=deleted filter returns empty for regular user and contains ticket for admin.
+      const userDeletedFilter = (await (await request.get('/api/tickets?status=deleted', { headers: headersA })).json()) as { items: Array<{ id: string }> };
+      expect(userDeletedFilter.items).toHaveLength(0);
+      const adminDeletedFilter = (await (await request.get('/api/tickets?status=deleted', { headers: adminHeaders })).json()) as { items: Array<{ id: string }> };
+      expect(adminDeletedFilter.items.some((t) => t.id === ticketId)).toBe(true);
 
       const admDetail = (await (await request.get(`/api/tickets/${ticketId}`, { headers: adminHeaders })).json()) as {
         ticket: { status: string; statusMessage: string };

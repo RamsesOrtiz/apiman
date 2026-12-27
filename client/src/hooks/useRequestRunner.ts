@@ -12,6 +12,7 @@ export interface RequestRunnerInput {
   auth: ProxyAuthConfig;
   body: string;
   allowPrivateNetwork: boolean;
+  savedRequestId?: string | null;
   onUnauthorized: () => void;
   onHistoryCreated: (entry: HistoryItem) => void;
   onHistorySelected: (id: string | null) => void;
@@ -71,6 +72,7 @@ export function useRequestRunner() {
           auth: input.auth,
           body: input.body,
           allowPrivateNetwork: input.allowPrivateNetwork,
+          ...(input.savedRequestId ? { savedRequestId: input.savedRequestId } : {}),
         }),
       });
       const payload: unknown = await result.json();
@@ -80,6 +82,9 @@ export function useRequestRunner() {
       }
 
       const responseData = readProxyResponse(payload);
+      if (isRecord(payload) && Array.isArray(payload.assertions)) {
+        responseData.assertions = payload.assertions as ProxyResponse['assertions'];
+      }
       setResponse(responseData);
       input.onHistoryTruncated(false);
       const historyId = isRecord(payload) && typeof payload.historyId === 'string' ? payload.historyId : '';

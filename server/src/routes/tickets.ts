@@ -86,6 +86,24 @@ function formatTicketSummary(row: TicketRow, isAdmin: boolean) {
   };
 }
 
+const TICKET_SELECT_SQL = `SELECT t.id, t.owner_user_id AS ownerUserId,
+                u.username AS ownerUsername, u.display_name AS ownerDisplayName,
+                t.title, t.status, t.status_message AS statusMessage,
+                t.message_count AS messageCount, t.last_actor_role AS lastActorRole,
+                t.closed_at AS closedAt, cb.display_name AS closedByDisplayName,
+                t.deleted_at AS deletedAt, db_u.display_name AS deletedByDisplayName,
+                t.created_at AS createdAt, t.updated_at AS updatedAt,
+                r.last_read_at AS lastReadAt
+         FROM support_tickets t
+         LEFT JOIN users u ON u.id = t.owner_user_id
+         LEFT JOIN users cb ON cb.id = t.closed_by_user_id
+         LEFT JOIN users db_u ON db_u.id = t.deleted_by_user_id
+         LEFT JOIN ticket_reads r ON r.ticket_id = t.id AND r.user_id = ?`;
+
+function getTicketRow(uid: string, id: string): TicketRow | undefined {
+  return db.prepare(`${TICKET_SELECT_SQL} WHERE t.id = ?`).get(uid, id) as TicketRow | undefined;
+}
+
 function upsertRead(ticketId: string, userId: string, timestamp: string): void {
   db.prepare(
     `INSERT INTO ticket_reads (ticket_id, user_id, last_read_at)
@@ -160,24 +178,7 @@ export function registerTicketRoutes(api: Hono<{ Variables: { userId: string } }
 
     const where = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
     const rows = db
-      .prepare(
-        `SELECT t.id, t.owner_user_id AS ownerUserId,
-                u.username AS ownerUsername, u.display_name AS ownerDisplayName,
-                t.title, t.status, t.status_message AS statusMessage,
-                t.message_count AS messageCount, t.last_actor_role AS lastActorRole,
-                t.closed_at AS closedAt, cb.display_name AS closedByDisplayName,
-                t.deleted_at AS deletedAt, db_u.display_name AS deletedByDisplayName,
-                t.created_at AS createdAt, t.updated_at AS updatedAt,
-                r.last_read_at AS lastReadAt
-         FROM support_tickets t
-         LEFT JOIN users u ON u.id = t.owner_user_id
-         LEFT JOIN users cb ON cb.id = t.closed_by_user_id
-         LEFT JOIN users db_u ON db_u.id = t.deleted_by_user_id
-         LEFT JOIN ticket_reads r ON r.ticket_id = t.id AND r.user_id = ?
-         ${where}
-         ORDER BY t.updated_at DESC
-         LIMIT 200`,
-      )
+      .prepare(`${TICKET_SELECT_SQL} ${where} ORDER BY t.updated_at DESC LIMIT 200`)
       .all(...params) as TicketRow[];
 
     return c.json({
@@ -194,24 +195,7 @@ export function registerTicketRoutes(api: Hono<{ Variables: { userId: string } }
     const isAdmin = actor.role === 'admin';
     const id = c.req.param('id');
 
-    const row = db
-      .prepare(
-        `SELECT t.id, t.owner_user_id AS ownerUserId,
-                u.username AS ownerUsername, u.display_name AS ownerDisplayName,
-                t.title, t.status, t.status_message AS statusMessage,
-                t.message_count AS messageCount, t.last_actor_role AS lastActorRole,
-                t.closed_at AS closedAt, cb.display_name AS closedByDisplayName,
-                t.deleted_at AS deletedAt, db_u.display_name AS deletedByDisplayName,
-                t.created_at AS createdAt, t.updated_at AS updatedAt,
-                r.last_read_at AS lastReadAt
-         FROM support_tickets t
-         LEFT JOIN users u ON u.id = t.owner_user_id
-         LEFT JOIN users cb ON cb.id = t.closed_by_user_id
-         LEFT JOIN users db_u ON db_u.id = t.deleted_by_user_id
-         LEFT JOIN ticket_reads r ON r.ticket_id = t.id AND r.user_id = ?
-         WHERE t.id = ?`,
-      )
-      .get(uid, id) as TicketRow | undefined;
+    const row = getTicketRow(uid, id);
 
     if (!row || (!isAdmin && (row.ownerUserId !== uid || row.status === 'deleted'))) {
       return apiError(c, 'Ticket not found.', 404);

@@ -45,6 +45,12 @@ const AUDIT_ACTIONS = [
   'ticket.replied',
   'ticket.status_updated',
   'ticket.deleted',
+  'snapshot.created',
+  'snapshot.deleted',
+  'monitor.created',
+  'monitor.updated',
+  'monitor.deleted',
+  'soap.wsdl_checked',
   'users.bootstrap_admin',
   'users.migrated_from_json',
 ] as const;
