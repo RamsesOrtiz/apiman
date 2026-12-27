@@ -1,10 +1,11 @@
-import { ChevronDown, GitCompareArrows, KeyRound, LockKeyhole, LogOut, PanelLeftClose, PanelLeftOpen, Play, Rows3, ShieldCheck, Webhook } from 'lucide-react';
+import { Activity, ChevronDown, GitCompareArrows, KeyRound, LockKeyhole, LogOut, MessageSquare, PanelLeftClose, PanelLeftOpen, Play, Rows3, ShieldCheck, Webhook } from 'lucide-react';
 import type { PageView } from '../types';
 import { IconButton } from './ui';
 
 const PAGE_TABS: Array<{ id: PageView; label: string; icon?: typeof GitCompareArrows }> = [
   { id: 'workbench', label: 'Workbench' },
   { id: 'runner', label: 'Runner', icon: Play },
+  { id: 'loadtest', label: 'Load Test', icon: Activity },
   { id: 'mocks', label: 'API Mock', icon: Webhook },
   { id: 'compare', label: 'Compare', icon: GitCompareArrows },
   { id: 'webtoken', label: 'Web Token', icon: KeyRound },
@@ -24,6 +25,8 @@ export function AppHeader({
   onOpenUsers,
   onOpenFeatureAccess,
   onOpenAudit,
+  onOpenTickets,
+  unreadTicketCount,
   onOpenChangePassword,
   onSignOut,
 }: {
@@ -40,6 +43,8 @@ export function AppHeader({
   onOpenUsers: () => void;
   onOpenFeatureAccess: () => void;
   onOpenAudit: () => void;
+  onOpenTickets: () => void;
+  unreadTicketCount: number;
   onOpenChangePassword: () => void;
   onSignOut: () => void;
 }) {
@@ -81,9 +86,17 @@ export function AppHeader({
         )}
       </div>
       <div className="relative shrink-0" onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) onAccountMenuOpenChange(false); }}>
-        <button type="button" className="account-button" aria-label={`Account menu for ${displayName}`} aria-haspopup="menu" aria-expanded={accountMenuOpen} onClick={() => onAccountMenuOpenChange(!accountMenuOpen)}>
+        <button type="button" className="account-button relative" aria-label={`Account menu for ${displayName}${unreadTicketCount > 0 ? `, ${unreadTicketCount} unread ticket notification${unreadTicketCount === 1 ? '' : 's'}` : ''}`} aria-haspopup="menu" aria-expanded={accountMenuOpen} onClick={() => onAccountMenuOpenChange(!accountMenuOpen)}>
           <span className="hidden max-w-[160px] truncate text-sm text-slate-200 md:inline">{displayName}</span>
-          <span className="avatar" aria-hidden="true">{initials}</span>
+          <span className="avatar relative" aria-hidden="true">
+            {initials}
+            {unreadTicketCount > 0 && (
+              <span
+                aria-hidden="true"
+                className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-rose-500 ring-2 ring-[var(--surface-panel)]"
+              />
+            )}
+          </span>
           <ChevronDown size={14} className="text-slate-400" aria-hidden="true" />
         </button>
         {accountMenuOpen && (
@@ -95,6 +108,15 @@ export function AppHeader({
             {isAdmin && <button type="button" role="menuitem" className="menu-item mt-1 text-slate-200 hover:bg-white/[0.06]" onClick={menuAction(onOpenUsers)}><Rows3 size={16} aria-hidden="true" /> Users</button>}
             {isAdmin && <button type="button" role="menuitem" className="menu-item mt-1 text-slate-200 hover:bg-white/[0.06]" onClick={menuAction(onOpenFeatureAccess)}><LockKeyhole size={16} aria-hidden="true" /> Feature Access</button>}
             {isAdmin && <button type="button" role="menuitem" className="menu-item mt-1 text-slate-200 hover:bg-white/[0.06]" onClick={menuAction(onOpenAudit)}><ShieldCheck size={16} aria-hidden="true" /> Audit log</button>}
+            <button type="button" role="menuitem" className="menu-item mt-1 text-slate-200 hover:bg-white/[0.06]" onClick={menuAction(onOpenTickets)}>
+              <MessageSquare size={16} aria-hidden="true" />
+              <span className="flex-1 text-left">Tickets</span>
+              {unreadTicketCount > 0 && (
+                <span className="rounded-full bg-rose-500/90 px-1.5 py-0.5 text-[10px] font-semibold leading-none text-white">
+                  {unreadTicketCount}
+                </span>
+              )}
+            </button>
             <button type="button" role="menuitem" className="menu-item mt-1 text-slate-200 hover:bg-white/[0.06]" onClick={menuAction(onOpenChangePassword)}><LockKeyhole size={16} aria-hidden="true" /> Change password</button>
             <button type="button" role="menuitem" className="menu-item mt-1 text-rose-200 hover:bg-rose-400/10" onClick={onSignOut}><LogOut size={16} aria-hidden="true" /> Log out</button>
           </div>

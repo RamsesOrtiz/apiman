@@ -1,6 +1,6 @@
 # APIman — Architecture Map
 
-**Last updated:** 2026-12-24 (SQLite schema v8, branch `v6-mvp`)
+**Last updated:** 2026-12-27 (SQLite schema v10, branch `v7-mvp`)
 **Maintained by:** [`.agents/skills/architecture-map/SKILL.md`](.agents/skills/architecture-map/SKILL.md)
 
 Read this file first (alongside [`plans/PROGRESS.md`](plans/PROGRESS.md)) to locate the exact modules you need without scanning the entire repository. Only **tracked** files are listed — git-ignored runtime, secret, build, and temp files are excluded.
@@ -10,7 +10,7 @@ Read this file first (alongside [`plans/PROGRESS.md`](plans/PROGRESS.md)) to loc
 - **Frontend (`client/`):** React 19 + TypeScript + Vite + Tailwind CSS v4 + CodeMirror 6 (`:5173`, proxies `/api/*` to `:3001`).
 - **Backend (`server/`):** Node.js + TypeScript (`NodeNext`) + Hono (`:3001`) — proxy-first execution with SSRF protection, DNS pinning, `scrypt` passwords, persistent hashed DB sessions, AES-256-GCM field encryption, and server-side Feature Access enforcement.
 - **Database (`db/`):** SQLite (`better-sqlite3`). Only `db/config/` (migrations + README) is tracked; runtime `.db*` and `db/backups/` are ignored.
-- **Tests (`test/`):** Isolated Playwright API (`test/backend/`, 36 specs) and UI POM (`test/ui/`, 40 specs) suites supporting `--workers=3`.
+- **Tests (`test/`):** Isolated Playwright API (`test/backend/`, 38 specs) and UI POM (`test/ui/`, 42 specs) suites supporting `--workers=3`.
 
 ## Root & Config Files
 
@@ -41,7 +41,7 @@ Config: `server/package.json`, `server/package-lock.json`, `server/tsconfig.json
 | `crypto.ts` | Field-level AES-256-GCM encryption/decryption (`APIMAN_DATA_KEY`, `v1:<iv>:<tag>:<ciphertext>`). |
 | `db.ts` | `better-sqlite3` connection wrapper (WAL mode, parameterized prepared statements). |
 | `env.ts` / `paths.ts` | Repo-root path resolution and `.env` loader (`loadLocalEnv`). |
-| `features.ts` | Single source of truth for `FEATURE_KEYS` (`workbench`, `compare`, `webtoken`, `runner`, `mocks`), `FEATURE_CATALOG`, `getUserFeatures`, `userHasFeature`, `replaceUserFeatures`, `requireFeature`. |
+| `features.ts` | Single source of truth for `FEATURE_KEYS` (`workbench`, `compare`, `webtoken`, `runner`, `mocks`, `loadtest`), `FEATURE_CATALOG`, `getUserFeatures`, `userHasFeature`, `replaceUserFeatures`, `requireFeature`. |
 | `migrations.ts` | Checksummed migration runner with automatic pre-upgrade backups to `db/backups/`. |
 | `passwords.ts` | `scrypt` password hashing & constant-time verification. |
 | `proxy.ts` | Safe outbound HTTP execution with DNS pinning, redirect header stripping, timeouts, byte caps, and `AbortSignal` propagation. |
@@ -54,12 +54,14 @@ Config: `server/package.json`, `server/package-lock.json`, `server/tsconfig.json
 | File | Endpoints / Responsibility |
 |---|---|
 | `admin.ts` | `/api/admin/audit`, `/api/admin/features`, `/api/admin/users` CRUD, password reset, `PUT /api/admin/users/:id/features` (self/admin `409` guards, session revocation). |
+| `tickets.ts` | `/api/tickets` (text-only user ↔ admin support tickets, `unread-count`, transactional 10-msg auto-close `closed_unsolved`, admin status/soft-delete `deleted`; independent of `workbench`). |
 | `saved.ts` | `/api/workspaces`, tree, collections CRUD & reorder, saved requests CRUD, reorder, `POST /api/requests/:id/duplicate`, `GET /api/workspaces/:id/export`, `POST /api/workspaces/:id/import`. |
 | `history.ts` | `/api/history` list/detail/delete/clear and redacted `GET /api/history/export` (`json` / `txt`). |
 | `environments.ts` | `/api/environments` CRUD, variable replace (preserving encrypted secrets by `id`), `POST /api/environments/:id/duplicate`. |
-| `runner.ts` | `GET /api/runner/config`, `GET /api/runner/catalog`, `POST /api/runner/execute` (guarded by `requireFeature('runner')`). |
+| `runner.ts` | `GET /api/runner/config`, `GET /api/runner/catalog`, `POST /api/runner/execute` (iterations, post-response delay, total cap; guarded by `requireFeature('runner')`). |
+| `loadtest.ts` | `GET /api/loadtest/catalog`, `POST /api/loadtest/execute` (NDJSON live stream, single-flight `409`, `/api/mock/*` block `400`, body discard, reservoir sampling; guarded by `requireFeature('loadtest')`). |
 | `mocks.ts` | `handlePublicMockRequest` (session-gated, rate-limited live responder with CSP sandbox) and `GET/POST /api/mocks`, `PATCH/DELETE /api/mocks/:id` (guarded by `requireFeature('mocks')`). |
-| `shared.ts` | Shared validators (`isPlainObject`, `isValidName`, `jsonHeaders`), `apiError`, `historyLimit()`, `runnerMaxRequests()`, `mocksLimitPerUser()`, `mockRateLimitMax()`, `mockRateLimitWindowMs()`. |
+| `shared.ts` | Shared validators (`isPlainObject`, `isValidName`, `jsonHeaders`), `apiError`, `historyLimit()`, `runnerMax*()`, `loadtest*()`, `ticketsMaxOpenPerUser()`, `mocksLimitPerUser()`, `mockRateLimit*()`. |
 
 ## Frontend (`client/`)
 
@@ -88,13 +90,15 @@ Config & assets: `client/package.json`, `client/package-lock.json`, `client/tsco
 | `AuthEditor.tsx` | Structured Auth editor (`none`, `bearer`, `basic`, `api-key`, decrypt error state). |
 | `TemplateInput.tsx` | Single-line URL input with `{{var}}` highlight backdrop. |
 | `MocksView.tsx` | Local API Mock orchestrator; sub-modules in `components/mocks/` (`mockValidation.ts`, `MockListPane.tsx`, `MockEditorPane.tsx`). |
-| `RunnerView.tsx` | Batch collection runner (checkboxes, queue reorder/duplicate, missing-var blocking, Stop on first error, Reset, collapsible results, redacted JSON export). |
+| `RunnerView.tsx` | Batch collection runner (iterations, post-response delay, total execution cap, missing-var blocking, Stop on first error, Reset, collapsible results with `Iter #` pills, redacted JSON export); queue selector extracted to `components/runner/RequestQueueSelector.tsx`. |
+| `LoadTestView.tsx` | Parallel virtual-user load test tool (reuses `RequestQueueSelector`, NDJSON streaming, `/api/mock/*` blocking, KPI cards, live-animated SVG chart in `components/loadtest/TimelineChart.tsx`). |
 | `CompareView.tsx` | Side-by-side JSON/TXT diff tool with Find/Replace and key sorting. |
 | `WebTokenView.tsx` | Local JWT decoder with unverified warning, timing badge, and Find in payload. |
 | `Modal.tsx` / `ui.tsx` | Accessible `ModalFrame`, `ConfirmModal`, `PromptModal`, `IconButton`, `TabList`, `KeyValueEditor`, `PrivateNetworkControl`. |
 | `UsersDialog.tsx` | Admin user management (Filter, Add, Disable, Role, Reset password with confirmation, Delete, self-guards). |
 | `FeatureAccessDialog.tsx` | Admin per-user Feature Access matrix (Filter, dynamic catalog checkboxes, locked admin/self rows). |
 | `AuditLogDialog.tsx` | Read-only paginated audit log viewer with action filter. |
+| `TicketsDialog.tsx` | Support tickets dialog (text-only create/reply, 10-msg limit, admin status & soft-delete controls, unread clearing). |
 | `ChangePasswordDialog.tsx` | Self-service password change dialog. |
 | `EnvironmentsDialog.tsx` | Environment & variable CRUD, secret masking, and duplicate (secrets cleared). |
 | `ExportHistoryModal.tsx` | History export (JSON/TXT, redaction warning, HTTP status error reporting). |
@@ -123,6 +127,8 @@ Config & assets: `client/package.json`, `client/package-lock.json`, `client/tsco
 | `006_user_feature_access.sql` | Normalized `user_feature_access` table (backfills `workbench`, `compare`, `webtoken`). |
 | `007_backfill_runner_feature.sql` | Backfills `'runner'` feature key for all existing users. |
 | `008_api_mocks.sql` | `mock_endpoints` table (unique `(owner_user_id, method, name COLLATE NOCASE)`) and backfills `'mocks'` feature key. |
+| `009_loadtest_feature.sql` | Backfills `'loadtest'` feature key for all existing users. |
+| `010_support_tickets.sql` | `support_tickets` (with soft-delete `'deleted'` status), `ticket_messages`, and `ticket_reads` tables. |
 
 Also tracked: `db/config/README.md`.
 
@@ -130,15 +136,15 @@ Also tracked: `db/config/README.md`.
 
 Index & runner files: `test/README.md`, `test/tsconfig.json`, `test/run-playwright.mjs` (forwards CLI args such as `--workers=3`), `test/global-setup.ts`, `test/global-teardown.ts`, `test/db-cleanup.ts`, `test/ui/clean-db.mjs`.
 
-- **Backend API (`test/backend/`):** `support.ts` + 17 spec files (`audit-log-viewer`, `auth`, `auth-config`, `crypto`, `environments`, `feature-access`, `history`, `history-export`, `login-throttling`, `mocks`, `proxy`, `rbac`, `runner`, `saved-reorder`, `security`, `session-restart`, `v4-portability`). Ephemeral ports for parallel safety (`npm run test:api -- --workers=3`).
+- **Backend API (`test/backend/`):** `support.ts` + 19 spec files (`audit-log-viewer`, `auth`, `auth-config`, `crypto`, `environments`, `feature-access`, `history`, `history-export`, `loadtest`, `login-throttling`, `mocks`, `proxy`, `rbac`, `runner`, `saved-reorder`, `security`, `session-restart`, `tickets`, `v4-portability`). Ephemeral ports for parallel safety (`npm run test:api -- --workers=3`).
 - **UI POM (`test/ui/`):**
   - Core: `config.ts` (`PLAYWRIGHT_UI_*`), `fixtures.ts`, `support.ts` (`getWorkerAdmin`), `helpers/api.ts`.
-  - Pages: `pages/{BasePage,LoginPage,WorkbenchPage,RunnerPage,MocksPage,ComparePage,WebTokenPage}.ts` and `pages/dialogs/{AdminDialogs,WorkbenchDialogs}.ts`.
-  - Specs (40 total): `seed.spec.ts`, `account/` (1), `admin/` (4), `compare/` (1), `history/` (1), `login/` (19), `mocks/` (1), `runner/` (2), `saved/` (1), `webtoken/` (1), `workbench/` (8).
+  - Pages: `pages/{BasePage,LoginPage,WorkbenchPage,RunnerPage,LoadTestPage,MocksPage,ComparePage,WebTokenPage}.ts` and `pages/dialogs/{AdminDialogs,TicketsDialog,WorkbenchDialogs}.ts`.
+  - Specs (42 total): `seed.spec.ts`, `account/` (1), `admin/` (4), `compare/` (1), `history/` (1), `loadtest/` (1), `login/` (19), `mocks/` (1), `runner/` (2), `saved/` (1), `tickets/` (1), `webtoken/` (1), `workbench/` (8).
 - **Test Plans (`test/plans/`):** `api-proxy-smoke.md`, `ui-login.plan.md`, `v5-ui-pom-plan.md`, `test-suite-review.md`.
 
 ## Plans & Skills
 
-- **Project Plans (`plans/`):** `PROGRESS.md` (handoff index), `v2-mvp-plan.md`, `v3-mvp-plan.md`, `v4-mvp-plan.md`, `v5-mvp-plan.md`, `v6-mvp-plan.md`.
+- **Project Plans (`plans/`):** `PROGRESS.md` (handoff index), `v2-mvp-plan.md`, `v3-mvp-plan.md`, `v4-mvp-plan.md`, `v5-mvp-plan.md`, `v6-mvp-plan.md`, `v7-mvp-plan.md`.
 - **Workspace Skills (`.agents/skills/`):** `architecture-map`, `clean-progress`, `git-github`, `head-of-product`, `playwright-cli` (+ `references/`), `proxy-endpoint`, `request-ui`, `research-explorer`, `security-gate`, `verify-apiman`.
 - **Reusable Subagent Prompts (`.agents/agents/`):** `apiman-backend.md`, `apiman-frontend.md`, `apiman-security-reviewer.md`, `apiman-test-runner.md`, `apiman-tester.md`, `apiman-researcher.md` (load and register via `define_subagent` when running parallel/isolated work; otherwise use skills directly).

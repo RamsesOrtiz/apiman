@@ -2,7 +2,7 @@ import type { MiddlewareHandler } from 'hono';
 import { getUserById } from './auth.js';
 import { db } from './db.js';
 
-export const FEATURE_KEYS = ['workbench', 'compare', 'webtoken', 'runner', 'mocks'] as const;
+export const FEATURE_KEYS = ['workbench', 'compare', 'webtoken', 'runner', 'mocks', 'loadtest'] as const;
 export type FeatureKey = (typeof FEATURE_KEYS)[number];
 
 export interface FeatureDescriptor {
@@ -46,6 +46,13 @@ export const FEATURE_CATALOG: readonly FeatureDescriptor[] = [
     key: 'mocks',
     label: 'API Mock',
     description: 'Create and serve local mock HTTP endpoints under /api/mock/<user>/<method>/<name>.',
+    defaultEnabled: true,
+    enforcement: 'server+ui',
+  },
+  {
+    key: 'loadtest',
+    label: 'Load Test',
+    description: 'Run selected requests in parallel with bounded virtual users, duration, and live timeline metrics.',
     defaultEnabled: true,
     enforcement: 'server+ui',
   },

@@ -15,6 +15,14 @@ export class RunnerPage extends BasePage {
     return this.page.getByRole('checkbox', { name: 'Stop on first error' });
   }
 
+  get iterationsInput(): Locator {
+    return this.page.getByLabel('Runner iterations');
+  }
+
+  get delayInput(): Locator {
+    return this.page.getByLabel('Runner base delay (ms)');
+  }
+
   get refreshButton(): Locator {
     return this.page.getByRole('button', { name: 'Refresh' });
   }

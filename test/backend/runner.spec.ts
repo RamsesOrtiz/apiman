@@ -135,6 +135,74 @@ test.describe('Runner API (v5)', () => {
       const histA = (await (await request.get('/api/history', { headers: headersA })).json()) as unknown[];
       expect(histA).toHaveLength(0);
 
+      // Config reports iteration/delay/total limits.
+      const cfgRes = await request.get('/api/runner/config', { headers: headersA });
+      expect(cfgRes.status()).toBe(200);
+      const cfg = (await cfgRes.json()) as {
+        maxRequests: number;
+        maxIterations: number;
+        maxDelayMs: number;
+        maxTotalExecutions: number;
+      };
+      expect(cfg.maxIterations).toBeGreaterThanOrEqual(1);
+      expect(cfg.maxDelayMs).toBeGreaterThanOrEqual(0);
+      expect(cfg.maxTotalExecutions).toBeGreaterThanOrEqual(cfg.maxRequests);
+
+      // Invalid iterations / delay / total execution cap -> 400.
+      expect(
+        (await request.post('/api/runner/execute', { headers: headersA, data: { requestIds: [rOk.id], iterations: 0 } })).status(),
+      ).toBe(400);
+      expect(
+        (await request.post('/api/runner/execute', { headers: headersA, data: { requestIds: [rOk.id], iterations: cfg.maxIterations + 1 } })).status(),
+      ).toBe(400);
+      expect(
+        (await request.post('/api/runner/execute', { headers: headersA, data: { requestIds: [rOk.id], delayMs: -1 } })).status(),
+      ).toBe(400);
+      expect(
+        (await request.post('/api/runner/execute', { headers: headersA, data: { requestIds: [rOk.id], delayMs: cfg.maxDelayMs + 1 } })).status(),
+      ).toBe(400);
+      const capRequests = Array.from({ length: Math.min(cfg.maxRequests, 6) }, () => rOk.id);
+      const overTotalIterations = Math.min(cfg.maxIterations, Math.floor(cfg.maxTotalExecutions / capRequests.length) + 1);
+      if (capRequests.length * overTotalIterations > cfg.maxTotalExecutions) {
+        expect(
+          (
+            await request.post('/api/runner/execute', {
+              headers: headersA,
+              data: { requestIds: capRequests, iterations: overTotalIterations },
+            })
+          ).status(),
+        ).toBe(400);
+      }
+
+      // Multi-iteration run executes in order with post-response delay.
+      hits.length = 0;
+      const iterStarted = Date.now();
+      const iterRun = await request.post('/api/runner/execute', {
+        headers: headersA,
+        data: { requestIds: [rOk.id, rVar.id], environmentId: envId, iterations: 2, delayMs: 80, stopOnError: true },
+      });
+      const iterElapsed = Date.now() - iterStarted;
+      expect(iterRun.status()).toBe(200);
+      const iterPayload = (await iterRun.json()) as {
+        iterations: number;
+        delayMs: number;
+        totalDelayMs: number;
+        totalElapsedMs: number;
+        total: number;
+        succeeded: number;
+        results: Array<{ iteration: number; outcome: string }>;
+      };
+      expect(iterPayload.iterations).toBe(2);
+      expect(iterPayload.delayMs).toBe(80);
+      expect(iterPayload.total).toBe(4);
+      expect(iterPayload.succeeded).toBe(4);
+      expect(iterPayload.results.map((r) => r.iteration)).toEqual([1, 1, 2, 2]);
+      expect(hits).toEqual(['/ok', '/var', '/ok', '/var']);
+      // 3 delays between 4 executions (3 * 80ms = 240ms, allow slight timer jitter).
+      expect(iterPayload.totalDelayMs).toBeGreaterThanOrEqual(200);
+      expect(iterPayload.totalElapsedMs).toBeGreaterThanOrEqual(iterPayload.totalDelayMs);
+      expect(iterElapsed).toBeGreaterThanOrEqual(200);
+
       // Audit event logged.
       const auditRes = await request.get('/api/admin/audit?action=runner.executed&limit=10', { headers: adminHeaders });
       const audit = (await auditRes.json()) as { items: Array<{ actorUserId: string | null; action: string }> };
