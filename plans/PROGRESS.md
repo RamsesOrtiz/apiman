@@ -4,15 +4,16 @@ The entry point for resuming work. Keep it short: a current snapshot, links to t
 
 ## Current snapshot
 
-- **Last reviewed:** 2026-12-27
-- **Current phase:** **v8 MVP complete on `v8-mvp`** (branched from `main` `b6f71d4`, PR #9 `v7-mvp` merged). [v8-mvp-plan.md](v8-mvp-plan.md) (schema v14: refactors + `node:test`, **Assertions**, **Snapshots**, **Monitors**, **`SOAP / XML` & WSDL**) is consolidated and verified (`test:unit`: `18 passed`, `test:api -- --workers=3`: `42 passed`, `test:ui -- --workers=3`: `48 passed`, `security:precommit`: passed, `build`: `4.61s`).
-- **Open checks:** Commit/push `v8-mvp` and open PR `v8-mvp` → `main` when ready.
+- **Last reviewed:** 2026-12-29
+- **Current phase:** **v9 MVP complete on `v9-mvp`** (Waves 1–5 consolidated into [v9-mvp-plan.md](v9-mvp-plan.md), SQLite schema v16). Ready for owner `typecheck`/`build`, commit, push, and PR `v9-mvp` → `main`.
+- **Open checks:** Owner to run `npm run typecheck` and `npm run build` locally (verify Vite chunk warning cleared with `React.lazy` code-splitting).
 
 ## Plans
 
 | Plan | Use |
 |---|---|
-| [v8 MVP plan](v8-mvp-plan.md) | **Completed** — Quality refactors + `node:test`, Assertions (`011`), Snapshots (`012`), Monitors (`013`), **`SOAP / XML` + WSDL** (`014`, `@codemirror/lang-xml`). |
+| [v9 MVP plan](v9-mvp-plan.md) | **Completed** — Feature Access dropdown, SOAP workspace (`015`), expandable Monitor graph, **`Docs`** (`016`), Compare wrap, `React.lazy` code-splitting. |
+| [v8 MVP plan](v8-mvp-plan.md) | **Closed** — Assertions (`011`), Snapshots (`012`), Monitors (`013`), **`SOAP / XML` + WSDL** (`014`), merged via PR #10. |
 | [v7 MVP plan](v7-mvp-plan.md) | **Completed** — Runner iterations/delay, **Load Test** (default enabled, NDJSON live + empty SVG chart, `/api/mock/*` blocked, migration `009`), **Support Tickets** (soft delete, 10-msg auto-close, always-on, migration `010`). |
 | [v6 MVP plan](v6-mvp-plan.md) | **Closed** — **API Mock** (`/api/mock/<user>/<method>/<name>`, migration `008`, merged to `main` via PR #8, `typecheck`/`build` passed). |
 | [v5 MVP plan](v5-mvp-plan.md) | Completed v5 summary (**Runner** batch tool, migration `007`, verification snapshot). |
@@ -25,7 +26,7 @@ The entry point for resuming work. Keep it short: a current snapshot, links to t
 
 ## Resume here
 
-1. Review `git status` / `git diff` on `v8-mvp`, then commit/push and open PR `v8-mvp` → `main`.
+1. Run `npm run typecheck` and `npm run build` locally to confirm the v9 build and `React.lazy` chunking, then commit, push `v9-mvp`, and open PR → `main`.
 
 ## Known issues and notes
 
@@ -50,3 +51,4 @@ The entry point for resuming work. Keep it short: a current snapshot, links to t
 | 2026-12-26 | Closed v6 (PR #8 `c57f329`; owner confirmed `typecheck`/`build` passed). Created & pushed `v7-mvp`, finalized [v7-mvp-plan.md](v7-mvp-plan.md) with owner decisions (Load Test default-enabled + future-feature convention, NDJSON empty/live SVG graph, `/api/mock/` blocked in Load Test, `APIMAN_TICKETS_MAX_OPEN_PER_USER=5`, soft delete, tickets independent of `workbench`), and created wave plans `v7-wave-{1..4}-*.md`. |
 | 2026-12-26 | Completed v7 Wave 1 ([v7-wave-1-runner-plan.md](v7-wave-1-runner-plan.md)): Runner `iterations` (`1–50` via `APIMAN_RUNNER_MAX_ITERATIONS`), `AbortSignal`-aware post-response `delayMs`, `totalExecutions` cap, `totalElapsedMs` display & export, `.env.example` vars, extracted `RequestQueueSelector.tsx`, `Iter #` pills, updated `ARCHITECTURE.md` & tests. Verified `test/backend/runner.spec.ts`: `1 passed`, `test/ui/runner/runner-view.spec.ts`: `1 passed`, `security:precommit`: passed. |
 | 2026-12-27 | Completed **v8 MVP** Waves 1–6 (consolidated [v8-mvp-plan.md](v8-mvp-plan.md), removed `v8-wave-{1..6}-*.md`): **Test in Workbench** guard; `execution-shared.ts`, `ALL_FEATURES`, view splits, `node:test` + `unit-test-gate`; **Assertions** (`011`, zero-`eval`, collapsible Workbench `X/Y assert`); **Snapshots** (`012`, redacted baselines, `38fr/62fr` layout); **Monitors** (`013`, session-gated, edit + `/api/mock/*` block, 10s polling); **`SOAP / XML` & WSDL** (`014`, `@codemirror/lang-xml`, XXE-safe `wsdl.ts`, `initialFocusRef` fix); updated `README.md` & `ARCHITECTURE.md`. Verified `test:unit`: `18 passed`, `test:api -- --workers=3`: `42 passed`, `test:ui -- --workers=3`: `48 passed`, `security:precommit`: passed, `build`: `4.61s`. |
+| 2026-12-29 | Completed **v9 MVP** Waves 1–5 on `v9-mvp` (consolidated [v9-mvp-plan.md](v9-mvp-plan.md), removed `v9-wave-{1..5}-*.md`): `FeatureAccessDialog` dropdown + panel; SOAP workspace (`015`, isolated History/Saved/`wsdlUrl`, Snapshots, Workbench parity, Wrap ON); `MonitorTimelineChart` (25-check compact + expandable scrollable 100-check modal); **`Docs`** (`016`, last tab, safe Markdown w/ checklists, callouts, per-block align & letter size, 7 color swatches, Write/Split/Preview, duplicate, delete, `.txt`/`.md`/body-only print-PDF/Copy, no import, linked REST/SOAP requests); Compare default-on **Wrap**; `React.lazy` code-splitting; updated `.env.example`, `README.md`, `ARCHITECTURE.md`. Verified `test:unit`: `22 passed`, `test:api -- --workers=3`: `44 passed` (`18.5s`), `test:ui -- --workers=3`: `49 passed` (`1.5m`), `security:precommit`: passed. |

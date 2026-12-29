@@ -45,6 +45,24 @@ test('should-create-run-now-toggle-delete-monitor-and-fit-mobile', async ({
     await expect(page.getByText('Healthy')).toBeVisible();
     await expect(page.getByRole('img', { name: /Latency sparkline/i })).toBeVisible();
 
+    // Expandable, horizontally scrollable timeline modal.
+    await page.getByRole('button', { name: /Expand timeline graph/i }).click();
+    const timelineDialog = page.getByRole('dialog', { name: /Monitor Timeline/i });
+    await expect(timelineDialog).toBeVisible();
+    await expect(timelineDialog.getByTestId('monitor-timeline-scroll')).toBeVisible();
+    await expect(timelineDialog.getByRole('img', { name: /Expanded latency timeline/i })).toBeVisible();
+    const failuresToggle = timelineDialog.getByRole('button', { name: /Failures only/i });
+    await failuresToggle.click();
+    await expect(failuresToggle).toHaveAttribute('aria-pressed', 'true');
+    await timelineDialog.getByRole('button', { name: 'Close monitor timeline' }).click();
+    await expect(timelineDialog).toBeHidden();
+
+    // Also closes on Escape.
+    await page.getByRole('button', { name: /Expand timeline graph/i }).click();
+    await expect(timelineDialog).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(timelineDialog).toBeHidden();
+
     const activeBox = page.getByRole('checkbox', { name: 'Active monitor Local Health Updated' });
     await activeBox.click();
     await expect(page.getByText('Paused')).toBeVisible();

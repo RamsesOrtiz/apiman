@@ -20,9 +20,17 @@ test('should-manage-feature-access-and-gate-tabs-for-restricted-users', async ({
     await expect(featureAccessDialog.root).toBeVisible();
 
     await featureAccessDialog.openFilter(restrictedUser);
+    await expect(featureAccessDialog.userSelect).toBeVisible();
     await featureAccessDialog.featureCheckbox(restrictedUser, 'Workbench').uncheck();
     await featureAccessDialog.userSection(restrictedUser).getByRole('button', { name: 'Save' }).click();
     await expect(featureAccessDialog.root.getByText(/Active sessions were revoked/i)).toBeVisible();
+
+    // Mobile 360x640 check inside dialog.
+    await page.setViewportSize({ width: 360, height: 640 });
+    const hasOverflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
+    expect(hasOverflow).toBe(false);
+    await page.setViewportSize({ width: 1280, height: 800 });
+
     await featureAccessDialog.doneButton.click();
 
     await loginPage.logOut();

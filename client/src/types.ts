@@ -2,7 +2,7 @@ export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'HEAD' | 
 export type RequestTab = 'Params' | 'Auth' | 'Headers' | 'Body';
 export type ResponseTab = 'Body' | 'Headers';
 export type WorkView = 'Request' | 'Response';
-export type PageView = 'workbench' | 'compare' | 'webtoken' | 'runner' | 'mocks' | 'loadtest' | 'monitors' | 'soap';
+export type PageView = 'workbench' | 'compare' | 'webtoken' | 'runner' | 'mocks' | 'loadtest' | 'monitors' | 'soap' | 'docs';
 export type FeatureKey = PageView;
 export const ALL_FEATURES: readonly FeatureKey[] = [
   'workbench',
@@ -13,6 +13,7 @@ export const ALL_FEATURES: readonly FeatureKey[] = [
   'loadtest',
   'monitors',
   'soap',
+  'docs',
 ];
 export type RailTab = 'History' | 'Saved';
 

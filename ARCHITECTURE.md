@@ -1,6 +1,6 @@
 # APIman — Architecture Map
 
-**Last updated:** 2026-12-27 (SQLite schema v14, branch `v8-mvp`)
+**Last updated:** 2026-12-29 (SQLite schema v16, branch `v9-mvp`)
 **Maintained by:** [`.agents/skills/architecture-map/SKILL.md`](.agents/skills/architecture-map/SKILL.md)
 
 Read this file first (alongside [`plans/PROGRESS.md`](plans/PROGRESS.md)) to locate the exact modules you need without scanning the entire repository. Only **tracked** files are listed — git-ignored runtime, secret, build, and temp files are excluded.
@@ -10,7 +10,7 @@ Read this file first (alongside [`plans/PROGRESS.md`](plans/PROGRESS.md)) to loc
 - **Frontend (`client/`):** React 19 + TypeScript + Vite + Tailwind CSS v4 + CodeMirror 6 (`:5173`, proxies `/api/*` to `:3001`).
 - **Backend (`server/`):** Node.js + TypeScript (`NodeNext`) + Hono (`:3001`) — proxy-first execution with SSRF protection, DNS pinning, `scrypt` passwords, persistent hashed DB sessions, AES-256-GCM field encryption, and server-side Feature Access enforcement.
 - **Database (`db/`):** SQLite (`better-sqlite3`). Only `db/config/` (migrations + README) is tracked; runtime `.db*` and `db/backups/` are ignored.
-- **Tests (`test/`):** Node 24 built-in unit tests (`test/unit/`, 18 tests), plus isolated Playwright API (`test/backend/`, 42 specs) and UI POM (`test/ui/`, 48 specs) suites supporting `--workers=3`.
+- **Tests (`test/`):** Node 24 built-in unit tests (`test/unit/`, 22 tests), plus isolated Playwright API (`test/backend/`, 44 specs) and UI POM (`test/ui/`, 49 specs) suites supporting `--workers=3`.
 
 ## Root & Config Files
 
@@ -42,7 +42,7 @@ Config: `server/package.json`, `server/package-lock.json`, `server/tsconfig.json
 | `crypto.ts` | Field-level AES-256-GCM encryption/decryption (`APIMAN_DATA_KEY`, `v1:<iv>:<tag>:<ciphertext>`). |
 | `db.ts` | `better-sqlite3` connection wrapper (WAL mode, parameterized prepared statements). |
 | `env.ts` / `paths.ts` | Repo-root path resolution and `.env` loader (`loadLocalEnv`). |
-| `features.ts` | Single source of truth for `FEATURE_KEYS` (`workbench`, `compare`, `webtoken`, `runner`, `mocks`, `loadtest`, `monitors`, `soap`), `FEATURE_CATALOG`, `getUserFeatures`, `userHasFeature`, `replaceUserFeatures`, `requireFeature`. |
+| `features.ts` | Single source of truth for `FEATURE_KEYS` (`workbench`, `compare`, `webtoken`, `runner`, `mocks`, `loadtest`, `monitors`, `soap`, `docs`), `FEATURE_CATALOG`, `getUserFeatures`, `userHasFeature`, `replaceUserFeatures`, `requireFeature`. |
 | `migrations.ts` | Checksummed migration runner with automatic pre-upgrade backups to `db/backups/`. |
 | `monitors-scheduler.ts` | Background 15s session-gated monitor scheduler (`APIMAN_MONITORS_SCHEDULER=off` to disable). |
 | `passwords.ts` | `scrypt` password hashing & constant-time verification. |
@@ -61,7 +61,8 @@ Config: `server/package.json`, `server/package-lock.json`, `server/tsconfig.json
 | `saved.ts` | `/api/workspaces`, tree, collections CRUD & reorder, saved requests CRUD, reorder, `POST /api/requests/:id/duplicate`, `GET/PUT /api/requests/:id/assertions`, `GET /api/workspaces/:id/export`, `POST /api/workspaces/:id/import`. |
 | `snapshots.ts` | `GET/POST /api/requests/:id/snapshots`, `DELETE /api/snapshots/:id` (cap `10`/request, redacted sensitive headers, ownership `404`). |
 | `monitors.ts` | `GET/POST /api/monitors`, `PATCH/DELETE /api/monitors/:id`, `GET /api/monitors/:id/runs`, `POST /api/monitors/:id/run-now` (session-gated, `/api/mock/*` blocked, cap `5`/user, evaluates assertions; guarded by `requireFeature('monitors')`). |
-| `soap.ts` | `POST /api/soap/wsdl` (proxy-first SSRF-safe WSDL fetcher + XXE-safe parser; guarded by `requireFeature('soap')`). |
+| `soap.ts` | `/api/soap/wsdl` (SSRF/XXE-safe WSDL checker), `/api/soap/execute` (isolated `soap_history`), `/api/soap/saved` CRUD (`wsdlUrl`), `/api/soap/history`, and `/api/soap/saved/:id/snapshots` (redacted, cap 10); guarded by `requireFeature('soap')`. |
+| `docs.ts` | `/api/docs` CRUD, `POST /api/docs/:id/duplicate`, search/tag/sort filtering, strict style allowlists (`fontSize`, `textAlign`, `textColor`), owned REST/SOAP request links; guarded by `requireFeature('docs')`. No import/upload endpoints. |
 | `history.ts` | `/api/history` list/detail/delete/clear and redacted `GET /api/history/export` (`json` / `txt`). |
 | `environments.ts` | `/api/environments` CRUD, variable replace (preserving encrypted secrets by `id`), `POST /api/environments/:id/duplicate`. |
 | `runner.ts` | `GET /api/runner/config`, `GET /api/runner/catalog`, `POST /api/runner/execute` (iterations, post-response delay, total cap; uses `execution-shared.ts`; guarded by `requireFeature('runner')`). |
@@ -77,7 +78,7 @@ Config & assets: `client/package.json`, `client/package-lock.json`, `client/tsco
 ### Entry, Types & Hooks
 | Path | Responsibility |
 |---|---|
-| `client/src/App.tsx` | Top-level state/layout orchestrator: auth/session gate, allowed view routing, resizable History/Saved sidebar (`220px–520px`), modals, keyboard shortcuts. |
+| `client/src/App.tsx` | Top-level state/layout orchestrator: auth/session gate, allowed view routing, `React.lazy` + `Suspense` code-splitting for secondary views, resizable History/Saved sidebar (`220px–520px`), modals, keyboard shortcuts. |
 | `client/src/types.ts` | Shared client types (`HttpMethod`, `PageView`, `FeatureKey`, `FeatureDescriptor`, `ProxyAuthConfig`, `Environment*`, `HistoryItem`, `Saved*`, `AdminUser`). |
 | `client/src/hooks/useEnvironments.ts` | Load environments and switch active environment. |
 | `client/src/hooks/useHistory.ts` | Load, filter, prepend, and clear request history state. |
@@ -88,7 +89,7 @@ Config & assets: `client/package.json`, `client/package-lock.json`, `client/tsco
 ### Components (`client/src/components/`)
 | File | Responsibility |
 |---|---|
-| `AppHeader.tsx` | Top bar, sidebar toggle, Feature Access-filtered nav tabs (`Workbench`, `Runner`, `API Mock`, `Compare`, `Web Token`), account menu. |
+| `AppHeader.tsx` | Top bar, sidebar toggle, Feature Access-filtered nav tabs (`Workbench`, `Runner`, `Load Test`, `Monitors`, `SOAP / XML`, `API Mock`, `Compare`, `Web Token`, `Docs`), account menu with unread ticket badge. |
 | `LoginScreen.tsx` | Unauthenticated sign-in form with `429` lock handling. |
 | `RequestToolbar.tsx` | Environment selector, cURL import/copy, New/Save/Update, private-network switch. |
 | `RequestEditorPane.tsx` | Params, Auth, Headers, and Body tabs (JSON formatting, Find/Replace, Wrap). |
@@ -99,13 +100,14 @@ Config & assets: `client/package.json`, `client/package-lock.json`, `client/tsco
 | `MocksView.tsx` | Local API Mock orchestrator; sub-modules in `components/mocks/` (`mockValidation.ts`, `MockListPane.tsx`, `MockEditorPane.tsx`). |
 | `RunnerView.tsx` | Batch collection runner (iterations, post-response delay, total cap, missing-var blocking, Stop on first error, Reset, redacted JSON export); sub-modules under `components/runner/` (`RequestQueueSelector`, `RunnerResultsPane`, `RunnerExportModal`). |
 | `LoadTestView.tsx` | Parallel virtual-user load test tool (reuses `RequestQueueSelector`, NDJSON streaming, `/api/mock/*` blocking); sub-modules under `components/loadtest/` (`TimelineChart`, `LoadTestMetrics`). |
-| `MonitorsView.tsx` | Session-gated local health monitors (list, create/edit with dirty guard, `/api/mock/*` block, 10s auto-refresh, Run now, inline SVG sparkline). |
-| `SoapXmlView.tsx` | XML/SOAP `GET`/`POST` view (`@codemirror/lang-xml`, Format XML, `SOAPAction` helper, WSDL checker/importer modal, Save to Workbench). |
-| `CompareView.tsx` | Side-by-side JSON/TXT diff tool with Find/Replace and key sorting. |
+| `MonitorsView.tsx` | Session-gated local health monitors (list, create/edit with dirty guard, `/api/mock/*` block, 10s auto-refresh, Run now); chart extracted to `components/monitors/MonitorTimelineChart.tsx` (compact 25-check + expandable scrollable 100-check modal). |
+| `SoapXmlView.tsx` | Isolated XML/SOAP workspace (`@codemirror/lang-xml`, default Wrap ON, Format XML, `SOAPAction` helper, WSDL checker modal, dirty-state Save/Update with `wsdlUrl`, Workbench response toolbar parity); sub-modules under `components/soap/` (`SoapSidebar`, `SoapSnapshotsModal`). |
+| `DocsView.tsx` | Personal docs/notes tab (placed last in `PAGE_TABS`, Write/Split/Preview, safe Markdown, size/align/color swatches, tags, pins, duplicate, delete, `.txt`/`.md`/print-PDF/Copy exports, no import, linked REST/SOAP requests); sub-modules under `components/docs/` (`DocsSidebar`, `SafeMarkdown`, `docExport`, `docStyles`). |
+| `CompareView.tsx` | Side-by-side JSON/TXT diff tool with default-on **Wrap** toggle, Find/Replace, and key sorting. |
 | `WebTokenView.tsx` | Local JWT decoder with unverified warning, timing badge, and Find in payload. |
 | `Modal.tsx` / `ui.tsx` | Accessible `ModalFrame`, `ConfirmModal`, `PromptModal`, `IconButton`, `TabList`, `KeyValueEditor`, `PrivateNetworkControl`. |
 | `UsersDialog.tsx` | Admin user management (Filter, Add, Disable, Role, Reset password with confirmation, Delete, self-guards). |
-| `FeatureAccessDialog.tsx` | Admin per-user Feature Access matrix (Filter, dynamic catalog checkboxes, locked admin/self rows). |
+| `FeatureAccessDialog.tsx` | Admin per-user Feature Access editor (searchable user dropdown + right-side feature toggles, Enable/Disable all, Reset/Save). |
 | `AuditLogDialog.tsx` | Read-only paginated audit log viewer with action filter. |
 | `AssertionsDialog.tsx` | Declarative request assertion editor (up to 20 rules, zero `eval`, dirty-state Save guard; evaluated in Workbench, Runner & Load Test). |
 | `SnapshotsModal.tsx` | Baseline response snapshots modal (save redacted snapshot, delete, **Diff vs Baseline** in Compare). |

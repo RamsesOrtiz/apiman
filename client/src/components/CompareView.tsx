@@ -12,16 +12,19 @@ import {
   Replace,
   Search,
   Trash2,
+  WrapText,
 } from 'lucide-react';
 import { canonicalizeJson, computeLineDiff, type DiffLine, type DiffResult } from '../utils/diff';
-import { editorSearchExtension, openEditorSearch } from '../utils/editorSearch';
+import { editorSearchExtension, lineWrappingExtension, openEditorSearch } from '../utils/editorSearch';
 import { isMac } from '../utils/http';
 
 type CompareMode = 'json' | 'txt';
 const JSON_EXTENSIONS = [json(), editorSearchExtension];
+const JSON_WRAP_EXTENSIONS = [json(), editorSearchExtension, lineWrappingExtension];
 const EMPTY_EXTENSIONS = [editorSearchExtension];
+const EMPTY_WRAP_EXTENSIONS = [editorSearchExtension, lineWrappingExtension];
 
-function DiffColumn({ title, lines }: { title: string; lines: DiffLine[] }) {
+function DiffColumn({ title, lines, wrap }: { title: string; lines: DiffLine[]; wrap: boolean }) {
   return (
     <section className="panel flex min-h-0 flex-col overflow-hidden">
       <div className="panel-heading flex h-10 shrink-0 items-center justify-between px-3">
@@ -31,7 +34,7 @@ function DiffColumn({ title, lines }: { title: string; lines: DiffLine[] }) {
         {lines.length === 0 ? (
           <p className="p-4 text-slate-500">(empty)</p>
         ) : (
-          <div className="min-w-max">
+          <div className={wrap ? 'w-full' : 'min-w-max'}>
             {lines.map((line, index) => {
               const rowStyle =
                 line.kind === 'added'
@@ -50,14 +53,14 @@ function DiffColumn({ title, lines }: { title: string; lines: DiffLine[] }) {
                     ? 'text-rose-300'
                     : 'text-slate-600';
               return (
-                <div key={index} className={`flex whitespace-pre ${rowStyle}`}>
+                <div key={index} className={`flex ${wrap ? 'whitespace-pre-wrap break-words' : 'whitespace-pre'} ${rowStyle}`}>
                   <span className="w-10 shrink-0 select-none border-r border-white/[0.06] px-2 text-right text-slate-500">
                     {line.lineNumber ?? ''}
                   </span>
                   <span className={`w-5 shrink-0 select-none text-center font-bold ${markerStyle}`}>
                     {marker}
                   </span>
-                  <span className="flex-1 pr-4">{line.text || ' '}</span>
+                  <span className="min-w-0 flex-1 pr-4">{line.text || ' '}</span>
                 </div>
               );
             })}
@@ -83,6 +86,7 @@ export function CompareView({
   const rightEditorRef = useRef<ReactCodeMirrorRef | null>(null);
   const [mode, setMode] = useState<CompareMode>('json');
   const [sortKeys, setSortKeys] = useState(true);
+  const [wrap, setWrap] = useState(true);
   const [leftText, setLeftText] = useState('');
   const [rightText, setRightText] = useState('');
   const [diff, setDiff] = useState<DiffResult | null>(null);
@@ -154,7 +158,10 @@ export function CompareView({
   const hasAnyInput = leftText.length > 0 || rightText.length > 0;
   const hasDiff = diff !== null;
   const noDifferences = diff !== null && !diff.tooLarge && diff.added === 0 && diff.removed === 0;
-  const extensions = mode === 'json' ? JSON_EXTENSIONS : EMPTY_EXTENSIONS;
+  const extensions =
+    mode === 'json'
+      ? (wrap ? JSON_WRAP_EXTENSIONS : JSON_EXTENSIONS)
+      : (wrap ? EMPTY_WRAP_EXTENSIONS : EMPTY_EXTENSIONS);
 
   return (
     <main className="workspace flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto px-3 pt-3 sm:px-4 sm:pt-4">
@@ -205,6 +212,15 @@ export function CompareView({
           )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            aria-pressed={wrap}
+            onClick={() => setWrap((w) => !w)}
+            title="Toggle line wrapping"
+            className={`secondary-button !min-h-[34px] text-xs ${wrap ? 'border-sky-400/40 bg-sky-500/15 text-sky-100' : ''}`}
+          >
+            <WrapText size={14} aria-hidden="true" /> Wrap
+          </button>
           <button type="button" className="secondary-button !min-h-[34px] text-xs" disabled={!hasAnyInput && !hasDiff} onClick={clearBoth}>
             <Trash2 size={14} aria-hidden="true" /> Clear both
           </button>
@@ -233,8 +249,8 @@ export function CompareView({
 
       {hasDiff && !diff.tooLarge ? (
         <div className="grid min-h-[320px] flex-1 grid-cols-1 gap-3 lg:grid-cols-2">
-          <DiffColumn title="Reference (Left)" lines={diff.left} />
-          <DiffColumn title="Compared (Right)" lines={diff.right} />
+          <DiffColumn title="Reference (Left)" lines={diff.left} wrap={wrap} />
+          <DiffColumn title="Compared (Right)" lines={diff.right} wrap={wrap} />
         </div>
       ) : (
         <div className="grid min-h-[320px] flex-1 grid-cols-1 gap-3 lg:grid-cols-2">

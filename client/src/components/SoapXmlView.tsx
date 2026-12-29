@@ -1,13 +1,17 @@
-import { useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import CodeMirror, { type ReactCodeMirrorRef } from '@uiw/react-codemirror';
 import { xml } from '@codemirror/lang-xml';
 import {
   AlignLeft,
+  Camera,
   Check,
   Code2,
   Copy,
   Download,
   FileDown,
+  FilePlus2,
+  GitCompareArrows,
+  PanelLeft,
   Plus,
   Replace,
   Save,
@@ -20,12 +24,17 @@ import type { KeyValueRow, ProxyAuthConfig, ProxyResponse } from '../types';
 import { editorSearchExtension, lineWrappingExtension, openEditorSearch } from '../utils/editorSearch';
 import { formatSize, isMac, newRow, readProxyResponse, statusMeta } from '../utils/http';
 import { AuthEditor } from './AuthEditor';
-import { ModalFrame } from './Modal';
+import { ConfirmModal, ModalFrame } from './Modal';
+import { SoapSidebar, type SoapHistorySummary, type SoapSavedSummary } from './soap/SoapSidebar';
+import { SoapSnapshotsModal } from './soap/SoapSnapshotsModal';
 import { KeyValueEditor, PrivateNetworkControl } from './ui';
 
 const XML_EXT = [xml(), editorSearchExtension];
 const XML_WRAP_EXT = [xml(), editorSearchExtension, lineWrappingExtension];
 const UI_HEADERS = { 'Content-Type': 'application/json', 'X-Apiman-Client': 'local-ui' } as const;
+
+const DEFAULT_ENVELOPE =
+  '<?xml version="1.0" encoding="utf-8"?>\n<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">\n  <soap:Body>\n  </soap:Body>\n</soap:Envelope>';
 
 interface WsdlOperation {
   name: string;
@@ -65,18 +74,59 @@ function formatXml(input: string): string {
   return lines.join('\n');
 }
 
+function buildSoapFingerprint(values: {
+  method: 'GET' | 'POST';
+  url: string;
+  wsdlUrl: string;
+  headers: KeyValueRow[];
+  auth: ProxyAuthConfig;
+  body: string;
+  allowPrivateNetwork: boolean;
+}): string {
+  return JSON.stringify({
+    method: values.method,
+    url: values.url.trim(),
+    wsdlUrl: values.wsdlUrl.trim(),
+    headers: values.headers.map((h) => ({ key: h.key, value: h.value, enabled: h.enabled })),
+    auth: values.auth,
+    body: values.body,
+    allowPrivateNetwork: values.allowPrivateNetwork,
+  });
+}
+
+function deriveSoapName(rawUrl: string): string {
+  try {
+    const u = new URL(rawUrl.trim());
+    const seg = u.pathname.split('/').filter(Boolean).pop();
+    if (seg) return `SOAP ${seg}`.slice(0, 120);
+    return `SOAP ${u.host}`.slice(0, 120);
+  } catch {
+    return 'SOAP Request';
+  }
+}
+
 export function SoapXmlView({
-  hasWorkbench,
-  workspaceId,
-  onSavedToWorkbench,
+  hasCompare,
+  onCompare,
+  onDiffSnapshot,
 }: {
-  hasWorkbench: boolean;
-  workspaceId: string | null;
-  onSavedToWorkbench: () => void;
+  hasCompare: boolean;
+  onCompare: (leftBody: string) => void;
+  onDiffSnapshot: (baselineBody: string, currentBody: string) => void;
 }) {
   const reqEditorRef = useRef<ReactCodeMirrorRef | null>(null);
   const resEditorRef = useRef<ReactCodeMirrorRef | null>(null);
   const wsdlCloseBtnRef = useRef<HTMLButtonElement>(null);
+
+  const [railTab, setRailTab] = useState<'History' | 'Saved'>('History');
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [historyItems, setHistoryItems] = useState<SoapHistorySummary[]>([]);
+  const [savedItems, setSavedItems] = useState<SoapSavedSummary[]>([]);
+  const [railLoading, setRailLoading] = useState(true);
+  const [selectedHistoryId, setSelectedHistoryId] = useState<string | null>(null);
+  const [loadedSavedId, setLoadedSavedId] = useState<string | null>(null);
+  const [loadedSavedName, setLoadedSavedName] = useState('');
+  const [loadedSnapshot, setLoadedSnapshot] = useState('');
 
   const [wsdlUrl, setWsdlUrl] = useState('');
   const [wsdlLoading, setWsdlLoading] = useState(false);
@@ -92,18 +142,23 @@ export function SoapXmlView({
     { ...newRow(), key: 'Content-Type', value: 'text/xml; charset=utf-8', enabled: true },
   ]);
   const [auth, setAuth] = useState<ProxyAuthConfig>({ type: 'none' });
-  const [body, setBody] = useState(
-    '<?xml version="1.0" encoding="utf-8"?>\n<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">\n  <soap:Body>\n  </soap:Body>\n</soap:Envelope>',
-  );
-  const [wrapReq, setWrapReq] = useState(false);
+  const [authDecryptError, setAuthDecryptError] = useState(false);
+  const [body, setBody] = useState(DEFAULT_ENVELOPE);
+  const [wrapReq, setWrapReq] = useState(true);
   const [wrapRes, setWrapRes] = useState(false);
   const [showRawRes, setShowRawRes] = useState(false);
 
   const [busy, setBusy] = useState(false);
+  const [saveBusy, setSaveBusy] = useState(false);
   const [requestError, setRequestError] = useState('');
   const [statusMsg, setStatusMsg] = useState('');
   const [response, setResponse] = useState<ProxyResponse | null>(null);
+  const [responseTruncated, setResponseTruncated] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [snapshotsOpen, setSnapshotsOpen] = useState(false);
+
+  const [confirmClearHistory, setConfirmClearHistory] = useState(false);
+  const [pendingDeleteSaved, setPendingDeleteSaved] = useState<SoapSavedSummary | null>(null);
 
   const reqExtensions = useMemo(() => (wrapReq ? XML_WRAP_EXT : XML_EXT), [wrapReq]);
   const resExtensions = useMemo(() => (wrapRes ? XML_WRAP_EXT : XML_EXT), [wrapRes]);
@@ -111,6 +166,235 @@ export function SoapXmlView({
     () => (response ? (showRawRes ? response.body : formatXml(response.body)) : ''),
     [response, showRawRes],
   );
+
+  const currentFingerprint = useMemo(
+    () => buildSoapFingerprint({ method, url, wsdlUrl, headers, auth, body, allowPrivateNetwork }),
+    [method, url, wsdlUrl, headers, auth, body, allowPrivateNetwork],
+  );
+  const hasUrl = url.trim().length > 0;
+  const hasUnsavedChanges = loadedSavedId !== null && loadedSnapshot !== currentFingerprint;
+  const canSave = loadedSavedId !== null
+    ? hasUnsavedChanges && hasUrl && !saveBusy
+    : hasUrl && !saveBusy;
+
+  const loadSidebarData = useCallback(async () => {
+    setRailLoading(true);
+    try {
+      const [hRes, sRes] = await Promise.all([
+        fetch('/api/soap/history', { cache: 'no-store', headers: { 'X-Apiman-Client': 'local-ui' } }),
+        fetch('/api/soap/saved', { cache: 'no-store', headers: { 'X-Apiman-Client': 'local-ui' } }),
+      ]);
+      if (hRes.ok) {
+        const hData = (await hRes.json()) as { items?: SoapHistorySummary[] };
+        setHistoryItems(hData.items ?? []);
+      }
+      if (sRes.ok) {
+        const sData = (await sRes.json()) as { items?: SoapSavedSummary[] };
+        setSavedItems(sData.items ?? []);
+      }
+    } catch {
+      /* ignore transient fetch errors */
+    } finally {
+      setRailLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadSidebarData();
+  }, [loadSidebarData]);
+
+  function startNewRequest() {
+    setMethod('POST');
+    setUrl('');
+    setWsdlUrl('');
+    setHeaders([{ ...newRow(), key: 'Content-Type', value: 'text/xml; charset=utf-8', enabled: true }]);
+    setAuth({ type: 'none' });
+    setAuthDecryptError(false);
+    setBody(DEFAULT_ENVELOPE);
+    setAllowPrivateNetwork(false);
+    setResponse(null);
+    setResponseTruncated(false);
+    setRequestError('');
+    setStatusMsg('');
+    setSelectedHistoryId(null);
+    setLoadedSavedId(null);
+    setLoadedSavedName('');
+    setLoadedSnapshot('');
+  }
+
+  async function restoreHistory(id: string) {
+    setRequestError('');
+    try {
+      const res = await fetch(`/api/soap/history/${encodeURIComponent(id)}`, {
+        cache: 'no-store',
+        headers: { 'X-Apiman-Client': 'local-ui' },
+      });
+      const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+      if (!res.ok) throw new Error(typeof data.error === 'string' ? data.error : 'Could not load SOAP history entry.');
+      const nextHeaders = Array.isArray(data.headers)
+        ? data.headers.flatMap((h) =>
+            h && typeof h === 'object' && 'key' in h && 'value' in h && 'enabled' in h
+              ? [{ id: crypto.randomUUID(), key: String(h.key), value: String(h.value), enabled: Boolean(h.enabled) }]
+              : [],
+          )
+        : [];
+      setMethod(data.method === 'GET' ? 'GET' : 'POST');
+      setUrl(typeof data.url === 'string' ? data.url : '');
+      setWsdlUrl(typeof data.wsdlUrl === 'string' ? data.wsdlUrl : '');
+      setHeaders(nextHeaders);
+      setAuth((data.auth && typeof data.auth === 'object' ? data.auth : { type: 'none' }) as ProxyAuthConfig);
+      setAuthDecryptError(data.authDecryptError === true);
+      setBody(typeof data.body === 'string' ? data.body : '');
+      setAllowPrivateNetwork(data.allowPrivateNetwork === true);
+      setResponse(data.response && typeof data.response === 'object' ? readProxyResponse(data.response as Record<string, unknown>) : null);
+      setResponseTruncated(data.responseBodyTruncated === true);
+      setSelectedHistoryId(id);
+      setLoadedSavedId(null);
+      setLoadedSavedName('');
+      setLoadedSnapshot('');
+      setSidebarOpen(false);
+    } catch (cause) {
+      setRequestError(cause instanceof Error ? cause.message : 'Could not load SOAP history entry.');
+    }
+  }
+
+  async function restoreSaved(id: string) {
+    setRequestError('');
+    try {
+      const res = await fetch(`/api/soap/saved/${encodeURIComponent(id)}`, {
+        cache: 'no-store',
+        headers: { 'X-Apiman-Client': 'local-ui' },
+      });
+      const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+      if (!res.ok) throw new Error(typeof data.error === 'string' ? data.error : 'Could not load saved SOAP request.');
+      const nextMethod: 'GET' | 'POST' = data.method === 'GET' ? 'GET' : 'POST';
+      const nextUrl = typeof data.url === 'string' ? data.url : '';
+      const nextWsdlUrl = typeof data.wsdlUrl === 'string' ? data.wsdlUrl : '';
+      const nextHeaders = Array.isArray(data.headers)
+        ? data.headers.flatMap((h) =>
+            h && typeof h === 'object' && 'key' in h && 'value' in h && 'enabled' in h
+              ? [{ id: crypto.randomUUID(), key: String(h.key), value: String(h.value), enabled: Boolean(h.enabled) }]
+              : [],
+          )
+        : [];
+      const nextAuth = (data.auth && typeof data.auth === 'object' ? data.auth : { type: 'none' }) as ProxyAuthConfig;
+      const nextBody = typeof data.body === 'string' ? data.body : '';
+      const nextPrivate = data.allowPrivateNetwork === true;
+      setMethod(nextMethod);
+      setUrl(nextUrl);
+      setWsdlUrl(nextWsdlUrl);
+      setHeaders(nextHeaders);
+      setAuth(nextAuth);
+      setAuthDecryptError(data.authDecryptError === true);
+      setBody(nextBody);
+      setAllowPrivateNetwork(nextPrivate);
+      setResponse(null);
+      setResponseTruncated(false);
+      setSelectedHistoryId(null);
+      setLoadedSavedId(id);
+      setLoadedSavedName(typeof data.name === 'string' ? data.name : 'SOAP Request');
+      setLoadedSnapshot(
+        buildSoapFingerprint({
+          method: nextMethod,
+          url: nextUrl,
+          wsdlUrl: nextWsdlUrl,
+          headers: nextHeaders,
+          auth: nextAuth,
+          body: nextBody,
+          allowPrivateNetwork: nextPrivate,
+        }),
+      );
+      setSidebarOpen(false);
+    } catch (cause) {
+      setRequestError(cause instanceof Error ? cause.message : 'Could not load saved SOAP request.');
+    }
+  }
+
+  async function saveSoapRequest() {
+    if (!canSave) return;
+    setSaveBusy(true);
+    setStatusMsg('');
+    setRequestError('');
+    const name = loadedSavedId && loadedSavedName ? loadedSavedName : deriveSoapName(url);
+    const payload = {
+      name,
+      method,
+      url: url.trim(),
+      wsdlUrl: wsdlUrl.trim() || null,
+      headers: headers.map(({ key, value, enabled }) => ({ key, value, enabled })),
+      auth,
+      body: method === 'POST' ? body : '',
+      allowPrivateNetwork,
+    };
+    try {
+      const res = loadedSavedId
+        ? await fetch(`/api/soap/saved/${encodeURIComponent(loadedSavedId)}`, {
+            method: 'PATCH',
+            headers: UI_HEADERS,
+            body: JSON.stringify(payload),
+          })
+        : await fetch('/api/soap/saved', {
+            method: 'POST',
+            headers: UI_HEADERS,
+            body: JSON.stringify(payload),
+          });
+      const data = (await res.json().catch(() => ({}))) as { id?: string; name?: string; error?: string };
+      if (!res.ok) throw new Error(data.error ?? 'Could not save SOAP request.');
+      if (!loadedSavedId && data.id) {
+        setLoadedSavedId(data.id);
+        setLoadedSavedName(data.name ?? name);
+      }
+      setLoadedSnapshot(currentFingerprint);
+      setStatusMsg(loadedSavedId ? 'SOAP request updated.' : 'SOAP request saved.');
+      setRailTab('Saved');
+      await loadSidebarData();
+    } catch (cause) {
+      setRequestError(cause instanceof Error ? cause.message : 'Could not save SOAP request.');
+    } finally {
+      setSaveBusy(false);
+    }
+  }
+
+  async function deleteHistoryItem(id: string) {
+    const res = await fetch(`/api/soap/history/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      headers: { 'X-Apiman-Client': 'local-ui' },
+    });
+    if (res.ok) {
+      if (selectedHistoryId === id) setSelectedHistoryId(null);
+      await loadSidebarData();
+    }
+  }
+
+  async function clearAllHistory() {
+    const res = await fetch('/api/soap/history', {
+      method: 'DELETE',
+      headers: { 'X-Apiman-Client': 'local-ui' },
+    });
+    setConfirmClearHistory(false);
+    if (res.ok) {
+      setSelectedHistoryId(null);
+      await loadSidebarData();
+    }
+  }
+
+  async function confirmDeleteSaved() {
+    if (!pendingDeleteSaved) return;
+    const id = pendingDeleteSaved.id;
+    const res = await fetch(`/api/soap/saved/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      headers: { 'X-Apiman-Client': 'local-ui' },
+    });
+    setPendingDeleteSaved(null);
+    if (res.ok) {
+      if (loadedSavedId === id) {
+        setLoadedSavedId(null);
+        setLoadedSavedName('');
+        setLoadedSnapshot('');
+      }
+      await loadSidebarData();
+    }
+  }
 
   async function checkWsdl() {
     if (!wsdlUrl.trim() || wsdlLoading) return;
@@ -156,19 +440,16 @@ export function SoapXmlView({
     setRequestError('');
     setStatusMsg('');
     setResponse(null);
-    const headerRecord: Record<string, string> = {};
-    for (const h of headers) {
-      if (h.enabled && h.key.trim()) headerRecord[h.key.trim()] = h.value;
-    }
+    setResponseTruncated(false);
     try {
-      const res = await fetch('/api/execute', {
+      const res = await fetch('/api/soap/execute', {
         method: 'POST',
         headers: UI_HEADERS,
         body: JSON.stringify({
           method,
           url: url.trim(),
-          headers: headerRecord,
-          requestHeaders: headers,
+          wsdlUrl: wsdlUrl.trim() || null,
+          headers: headers.map(({ key, value, enabled }) => ({ key, value, enabled })),
           auth,
           body: method === 'POST' ? body : '',
           allowPrivateNetwork,
@@ -179,43 +460,14 @@ export function SoapXmlView({
         throw new Error(typeof payload.error === 'string' ? payload.error : `Request failed (HTTP ${res.status}).`);
       }
       setResponse(readProxyResponse(payload));
+      setResponseTruncated(payload.responseBodyTruncated === true);
+      if (typeof payload.historyId === 'string') setSelectedHistoryId(payload.historyId);
+      await loadSidebarData();
     } catch (cause) {
       setRequestError(cause instanceof Error ? cause.message : 'SOAP/XML request failed.');
     } finally {
       setBusy(false);
     }
-  }
-
-  async function saveToWorkbench() {
-    if (!hasWorkbench || !workspaceId || !url.trim()) return;
-    setStatusMsg('');
-    setRequestError('');
-    let reqName = 'SOAP Request';
-    try {
-      const u = new URL(url.trim());
-      const seg = u.pathname.split('/').filter(Boolean).pop();
-      if (seg) reqName = `SOAP ${seg}`;
-    } catch { /* keep default */ }
-    const res = await fetch(`/api/workspaces/${encodeURIComponent(workspaceId)}/requests`, {
-      method: 'POST',
-      headers: UI_HEADERS,
-      body: JSON.stringify({
-        name: reqName.slice(0, 120),
-        method,
-        url: url.trim(),
-        headers: headers.map(({ key, value, enabled }) => ({ key, value, enabled })),
-        auth,
-        body: method === 'POST' ? body : '',
-        allowPrivateNetwork,
-      }),
-    });
-    if (!res.ok) {
-      const err = (await res.json().catch(() => ({}))) as { error?: string };
-      setRequestError(err.error ?? 'Could not save SOAP request.');
-      return;
-    }
-    setStatusMsg('Saved request to Workbench.');
-    onSavedToWorkbench();
   }
 
   async function copyResponse() {
@@ -242,255 +494,389 @@ export function SoapXmlView({
     URL.revokeObjectURL(objUrl);
   }
 
+  const sidebarContent = (
+    <SoapSidebar
+      activeTab={railTab}
+      onTabChange={setRailTab}
+      history={historyItems}
+      saved={savedItems}
+      selectedHistoryId={selectedHistoryId}
+      selectedSavedId={loadedSavedId}
+      loading={railLoading}
+      onSelectHistory={(id) => void restoreHistory(id)}
+      onDeleteHistory={(id) => void deleteHistoryItem(id)}
+      onClearHistory={() => setConfirmClearHistory(true)}
+      onSelectSaved={(id) => void restoreSaved(id)}
+      onDeleteSaved={(id) => {
+        const target = savedItems.find((s) => s.id === id);
+        if (target) setPendingDeleteSaved(target);
+      }}
+    />
+  );
+
   return (
-    <main className="workspace flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto px-3 pt-3 sm:px-4 sm:pt-4">
-      {/* WSDL checker bar */}
-      <section aria-label="WSDL importer" className="panel flex shrink-0 flex-wrap items-center gap-2 px-3 py-2 text-xs">
-        <Code2 size={15} className="shrink-0 text-sky-300" aria-hidden="true" />
-        <input
-          type="url"
-          value={wsdlUrl}
-          onChange={(e) => setWsdlUrl(e.target.value)}
-          placeholder="https://example.com/service?wsdl"
-          aria-label="WSDL URL"
-          className="form-input !h-9 min-w-[200px] flex-1 font-mono text-xs"
-        />
-        <button
-          type="button"
-          disabled={wsdlLoading || !wsdlUrl.trim()}
-          onClick={() => void checkWsdl()}
-          className="secondary-button !min-h-[34px] text-xs"
-        >
-          <FileDown size={13} aria-hidden="true" /> {wsdlLoading ? 'Checking…' : 'Check WSDL'}
-        </button>
-        <PrivateNetworkControl allowed={allowPrivateNetwork} onChange={setAllowPrivateNetwork} />
-      </section>
+    <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
+      {/* Desktop sidebar */}
+      <aside aria-label="SOAP History and Saved" className="sidebar hidden w-[260px] shrink-0 flex-col border-r border-white/[0.08] lg:flex">
+        {sidebarContent}
+      </aside>
 
-      {wsdlError && <p role="alert" className="shrink-0 rounded-lg border border-rose-400/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-100">{wsdlError}</p>}
-      {statusMsg && <p role="status" className="shrink-0 rounded-lg border border-emerald-400/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-100">{statusMsg}</p>}
+      {/* Mobile drawer */}
+      {sidebarOpen && (
+        <div className="fixed inset-0 z-40 flex lg:hidden">
+          <button type="button" aria-label="Close SOAP sidebar" tabIndex={-1} className="absolute inset-0 bg-black/60" onClick={() => setSidebarOpen(false)} />
+          <aside role="dialog" aria-modal="true" aria-label="SOAP History and Saved" className="sidebar drawer relative flex h-full w-[min(290px,86vw)] flex-col">
+            <SoapSidebar
+              activeTab={railTab}
+              onTabChange={setRailTab}
+              history={historyItems}
+              saved={savedItems}
+              selectedHistoryId={selectedHistoryId}
+              selectedSavedId={loadedSavedId}
+              loading={railLoading}
+              onSelectHistory={(id) => void restoreHistory(id)}
+              onDeleteHistory={(id) => void deleteHistoryItem(id)}
+              onClearHistory={() => setConfirmClearHistory(true)}
+              onSelectSaved={(id) => void restoreSaved(id)}
+              onDeleteSaved={(id) => {
+                const target = savedItems.find((s) => s.id === id);
+                if (target) setPendingDeleteSaved(target);
+              }}
+              onClose={() => setSidebarOpen(false)}
+            />
+          </aside>
+        </div>
+      )}
 
-      {/* Request URL bar */}
-      <section aria-label="SOAP request" className="panel shrink-0 p-2.5">
-        <div className="flex flex-wrap gap-2 sm:flex-nowrap">
-          <select
-            aria-label="SOAP HTTP method"
-            value={method}
-            onChange={(e) => setMethod(e.target.value as 'GET' | 'POST')}
-            className="form-input !h-10 w-[100px] shrink-0 text-xs font-bold"
+      <main className="workspace flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto px-3 pt-3 sm:px-4 sm:pt-4">
+        {/* WSDL checker bar */}
+        <section aria-label="WSDL importer" className="panel flex shrink-0 flex-wrap items-center gap-2 px-3 py-2 text-xs">
+          <button
+            type="button"
+            onClick={() => setSidebarOpen(true)}
+            aria-label="Open SOAP history and saved sidebar"
+            className="secondary-button !min-h-[34px] !px-2 lg:hidden"
           >
-            <option value="POST" className="bg-slate-900">POST</option>
-            <option value="GET" className="bg-slate-900">GET</option>
-          </select>
+            <PanelLeft size={14} aria-hidden="true" />
+          </button>
+          <Code2 size={15} className="shrink-0 text-sky-300" aria-hidden="true" />
           <input
             type="url"
-            value={url}
-            onChange={(e) => setUrl(e.target.value)}
-            placeholder="https://example.com/soap/endpoint"
-            aria-label="SOAP endpoint URL"
-            className="form-input !h-10 min-w-[180px] flex-1 font-mono text-xs"
+            value={wsdlUrl}
+            onChange={(e) => setWsdlUrl(e.target.value)}
+            placeholder="https://example.com/service?wsdl"
+            aria-label="WSDL URL"
+            className="form-input !h-9 min-w-[160px] flex-1 font-mono text-xs"
           />
           <button
             type="button"
-            disabled={!hasWorkbench || !workspaceId || !url.trim()}
-            onClick={() => void saveToWorkbench()}
-            title={hasWorkbench ? 'Save as a Workbench request' : 'Workbench feature is disabled for your account'}
-            className="secondary-button !min-h-[40px] text-xs disabled:!cursor-not-allowed disabled:opacity-45"
+            disabled={wsdlLoading || !wsdlUrl.trim()}
+            onClick={() => void checkWsdl()}
+            className="secondary-button !min-h-[34px] text-xs"
           >
-            <Save size={14} aria-hidden="true" /> <span className="hidden sm:inline">Save</span>
+            <FileDown size={13} aria-hidden="true" /> {wsdlLoading ? 'Checking…' : 'Check WSDL'}
           </button>
-          <button
-            type="button"
-            disabled={busy || !url.trim()}
-            onClick={() => void sendSoap()}
-            className="send-button inline-flex h-10 items-center gap-1.5 rounded-lg px-4 text-xs font-semibold text-white disabled:opacity-45"
-          >
-            <Send size={14} aria-hidden="true" /> {busy ? 'Sending…' : 'Send'}
-          </button>
-        </div>
-      </section>
+          <PrivateNetworkControl allowed={allowPrivateNetwork} onChange={setAllowPrivateNetwork} />
+        </section>
 
-      <div className="grid min-h-[340px] flex-1 grid-cols-1 gap-3 lg:grid-cols-[minmax(0,46fr)_minmax(0,54fr)]">
-        {/* Request editor */}
-        <section aria-label="XML request editor" className="panel flex min-h-0 flex-col overflow-hidden">
-          <div className="panel-heading flex h-10 shrink-0 items-center justify-between gap-2 px-2">
-            <div className="inline-flex gap-1" role="tablist" aria-label="SOAP request tabs">
-              {(['Body', 'Headers', 'Auth'] as const).map((tab) => (
-                <button
-                  key={tab}
-                  type="button"
-                  role="tab"
-                  aria-selected={reqTab === tab}
-                  onClick={() => setReqTab(tab)}
-                  className={`rounded px-2.5 py-1 text-xs font-medium ${reqTab === tab ? 'bg-slate-700/80 text-white' : 'text-slate-400 hover:text-slate-100'}`}
-                >
-                  {tab}
-                </button>
-              ))}
-            </div>
-            {reqTab === 'Headers' && (
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  className="ghost-button !min-h-[26px] !px-2 text-xs"
-                  onClick={() => setHeaders((h) => [...h, { ...newRow(), key: 'SOAPAction', value: '""', enabled: true }])}
-                >
-                  + SOAPAction
-                </button>
-                <button
-                  type="button"
-                  className="ghost-button !min-h-[26px] !px-2 text-xs"
-                  onClick={() => setHeaders((h) => [...h, newRow()])}
-                >
-                  <Plus size={13} aria-hidden="true" /> Header
-                </button>
-              </div>
-            )}
+        {wsdlError && <p role="alert" className="shrink-0 rounded-lg border border-rose-400/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-100">{wsdlError}</p>}
+        {statusMsg && <p role="status" className="shrink-0 rounded-lg border border-emerald-400/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-100">{statusMsg}</p>}
+
+        {/* Request URL bar */}
+        <section aria-label="SOAP request" className="panel shrink-0 p-2.5">
+          <div className="flex flex-wrap gap-2 sm:flex-nowrap">
+            <select
+              aria-label="SOAP HTTP method"
+              value={method}
+              onChange={(e) => setMethod(e.target.value as 'GET' | 'POST')}
+              className="form-input !h-10 w-[96px] shrink-0 text-xs font-bold"
+            >
+              <option value="POST" className="bg-slate-900">POST</option>
+              <option value="GET" className="bg-slate-900">GET</option>
+            </select>
+            <input
+              type="url"
+              value={url}
+              onChange={(e) => setUrl(e.target.value)}
+              placeholder="https://example.com/soap/endpoint"
+              aria-label="SOAP endpoint URL"
+              className="form-input !h-10 min-w-[160px] flex-1 font-mono text-xs"
+            />
+            <button
+              type="button"
+              onClick={startNewRequest}
+              title="New SOAP request"
+              aria-label="New SOAP request"
+              className="secondary-button !min-h-[40px] !px-2.5 text-xs"
+            >
+              <FilePlus2 size={14} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              disabled={!canSave}
+              onClick={() => void saveSoapRequest()}
+              title={loadedSavedId ? (hasUnsavedChanges ? 'Update saved SOAP request' : 'No unsaved changes') : 'Save SOAP request'}
+              className="secondary-button !min-h-[40px] text-xs disabled:!cursor-not-allowed disabled:opacity-45"
+            >
+              <Save size={14} aria-hidden="true" />{' '}
+              <span className="hidden sm:inline">{loadedSavedId ? 'Update' : 'Save'}</span>
+            </button>
+            <button
+              type="button"
+              disabled={busy || !url.trim()}
+              onClick={() => void sendSoap()}
+              className="send-button inline-flex h-10 items-center gap-1.5 rounded-lg px-4 text-xs font-semibold text-white disabled:opacity-45"
+            >
+              <Send size={14} aria-hidden="true" /> {busy ? 'Sending…' : 'Send'}
+            </button>
           </div>
+        </section>
 
-          {reqTab === 'Auth' ? (
-            <div className="min-h-0 flex-1 overflow-y-auto">
-              <AuthEditor auth={auth} decryptError={false} onChange={setAuth} />
-            </div>
-          ) : reqTab === 'Headers' ? (
-            <div className="min-h-0 flex-1 overflow-y-auto">
-              <KeyValueEditor
-                noun="Header"
-                rows={headers}
-                focusRowId={null}
-                onChange={setHeaders}
-                emptyTitle="No headers"
-                emptyHint="Add Content-Type or SOAPAction headers."
-              />
-            </div>
-          ) : (
-            <div className="flex min-h-0 flex-1 flex-col">
-              <div className="editor-toolbar gap-2">
-                <span>XML</span>
+        <div className="grid min-h-[340px] flex-1 grid-cols-1 gap-3 lg:grid-cols-[minmax(0,44fr)_minmax(0,56fr)]">
+          {/* Request editor */}
+          <section aria-label="XML request editor" className="panel flex min-h-0 flex-col overflow-hidden">
+            <div className="panel-heading flex h-10 shrink-0 items-center justify-between gap-2 px-2">
+              <div className="inline-flex gap-1" role="tablist" aria-label="SOAP request tabs">
+                {(['Body', 'Headers', 'Auth'] as const).map((tab) => (
+                  <button
+                    key={tab}
+                    type="button"
+                    role="tab"
+                    aria-selected={reqTab === tab}
+                    onClick={() => setReqTab(tab)}
+                    className={`rounded px-2.5 py-1 text-xs font-medium ${reqTab === tab ? 'bg-slate-700/80 text-white' : 'text-slate-400 hover:text-slate-100'}`}
+                  >
+                    {tab}
+                  </button>
+                ))}
+              </div>
+              {reqTab === 'Headers' && (
                 <div className="flex items-center gap-1">
-                  <button type="button" className="ghost-button !min-h-[24px] !px-2 text-xs" disabled={!body.length} onClick={() => openEditorSearch(reqEditorRef, false)} title={`Find (${isMac ? '⌘F' : 'Ctrl+F'})`}>
-                    <Search size={12} aria-hidden="true" /> Find
+                  <button
+                    type="button"
+                    className="ghost-button !min-h-[26px] !px-2 text-xs"
+                    onClick={() => setHeaders((h) => [...h, { ...newRow(), key: 'SOAPAction', value: '""', enabled: true }])}
+                  >
+                    + SOAPAction
                   </button>
-                  <button type="button" className="ghost-button !min-h-[24px] !px-2 text-xs" disabled={!body.length} onClick={() => openEditorSearch(reqEditorRef, true)} title={`Replace (${isMac ? '⌘H' : 'Ctrl+H'})`}>
-                    <Replace size={12} aria-hidden="true" /> Replace
-                  </button>
-                  <button type="button" className={`ghost-button !min-h-[24px] !px-2 text-xs ${wrapReq ? 'bg-white/10 text-white' : ''}`} aria-pressed={wrapReq} onClick={() => setWrapReq((w) => !w)}>
-                    <WrapText size={12} aria-hidden="true" /> Wrap
-                  </button>
-                  <button type="button" className="ghost-button !min-h-[24px] !px-2 text-xs" disabled={!body.trim()} onClick={() => setBody((b) => formatXml(b))}>
-                    <AlignLeft size={12} aria-hidden="true" /> Format
+                  <button
+                    type="button"
+                    className="ghost-button !min-h-[26px] !px-2 text-xs"
+                    onClick={() => setHeaders((h) => [...h, newRow()])}
+                  >
+                    <Plus size={13} aria-hidden="true" /> Header
                   </button>
                 </div>
-              </div>
-              <CodeMirror
-                ref={reqEditorRef}
-                value={body}
-                onChange={setBody}
-                extensions={reqExtensions}
-                theme="dark"
-                height="100%"
-                className="cm-fill min-h-[220px] flex-1"
-                aria-label="XML request body"
-                basicSetup={{ lineNumbers: true, foldGutter: false, highlightActiveLine: false }}
-              />
+              )}
             </div>
-          )}
-        </section>
 
-        {/* Response viewer */}
-        <section aria-label="XML response" className="panel flex min-h-0 flex-col overflow-hidden">
-          <div className="panel-heading flex h-10 shrink-0 items-center justify-between gap-2 px-3">
-            <h2 className="text-xs font-semibold uppercase tracking-wide text-slate-300">Response</h2>
-            {response && (
-              <div className="flex items-center gap-1">
-                <button type="button" className="ghost-button !min-h-[26px] !px-2 text-xs" onClick={() => openEditorSearch(resEditorRef, false)} aria-label="Find in XML response">
-                  <Search size={13} aria-hidden="true" />
-                </button>
-                <button type="button" className={`ghost-button !min-h-[26px] !px-2 text-xs ${wrapRes ? 'bg-white/10 text-white' : ''}`} aria-pressed={wrapRes} onClick={() => setWrapRes((w) => !w)} aria-label="Wrap XML response">
-                  <WrapText size={13} aria-hidden="true" />
-                </button>
-                <button type="button" className="ghost-button !min-h-[26px] !px-2 text-xs" onClick={() => setShowRawRes((r) => !r)}>
-                  {showRawRes ? 'Pretty' : 'Raw'}
-                </button>
-                <button type="button" className="ghost-button !min-h-[26px] !px-2 text-xs" onClick={downloadXml} aria-label="Download XML response">
-                  <Download size={13} aria-hidden="true" />
-                </button>
-                <button type="button" className="ghost-button !min-h-[26px] !px-2 text-xs" onClick={() => void copyResponse()} aria-label="Copy XML response">
-                  {copied ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
-                </button>
+            {reqTab === 'Auth' ? (
+              <div className="min-h-0 flex-1 overflow-y-auto">
+                <AuthEditor auth={auth} decryptError={authDecryptError} onChange={(next) => { setAuth(next); setAuthDecryptError(false); }} />
+              </div>
+            ) : reqTab === 'Headers' ? (
+              <div className="min-h-0 flex-1 overflow-y-auto">
+                <KeyValueEditor
+                  noun="Header"
+                  rows={headers}
+                  focusRowId={null}
+                  onChange={setHeaders}
+                  emptyTitle="No headers"
+                  emptyHint="Add Content-Type or SOAPAction headers."
+                />
+              </div>
+            ) : (
+              <div className="flex min-h-0 flex-1 flex-col">
+                <div className="editor-toolbar gap-2">
+                  <span>XML</span>
+                  <div className="flex items-center gap-1">
+                    <button type="button" className="ghost-button !min-h-[24px] !px-2 text-xs" disabled={!body.length} onClick={() => openEditorSearch(reqEditorRef, false)} title={`Find (${isMac ? '⌘F' : 'Ctrl+F'})`}>
+                      <Search size={12} aria-hidden="true" /> Find
+                    </button>
+                    <button type="button" className="ghost-button !min-h-[24px] !px-2 text-xs" disabled={!body.length} onClick={() => openEditorSearch(reqEditorRef, true)} title={`Replace (${isMac ? '⌘H' : 'Ctrl+H'})`}>
+                      <Replace size={12} aria-hidden="true" /> Replace
+                    </button>
+                    <button
+                      type="button"
+                      className={`ghost-button !min-h-[24px] !px-2 text-xs ${wrapReq ? 'bg-white/10 text-white' : ''}`}
+                      aria-pressed={wrapReq}
+                      aria-label="Wrap XML request body"
+                      onClick={() => setWrapReq((w) => !w)}
+                    >
+                      <WrapText size={12} aria-hidden="true" /> Wrap
+                    </button>
+                    <button type="button" className="ghost-button !min-h-[24px] !px-2 text-xs" disabled={!body.trim()} onClick={() => setBody((b) => formatXml(b))}>
+                      <AlignLeft size={12} aria-hidden="true" /> Format
+                    </button>
+                  </div>
+                </div>
+                <CodeMirror
+                  ref={reqEditorRef}
+                  value={body}
+                  onChange={setBody}
+                  extensions={reqExtensions}
+                  theme="dark"
+                  height="100%"
+                  className="cm-fill min-h-[220px] flex-1"
+                  aria-label="XML request body"
+                  basicSetup={{ lineNumbers: true, foldGutter: false, highlightActiveLine: false }}
+                />
               </div>
             )}
-          </div>
-          {requestError ? (
-            <p role="alert" className="m-3 rounded border border-rose-400/30 bg-rose-500/10 p-3 text-xs text-rose-100">{requestError}</p>
-          ) : !response ? (
-            <div className="grid flex-1 place-items-center p-6 text-xs text-slate-400">
-              Send a GET or POST request to inspect the XML response here.
-            </div>
-          ) : (
-            <>
-              <div className="response-meta flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 px-3 py-2 text-xs">
-                <span className={`rounded px-2 py-0.5 font-semibold ring-1 ${statusMeta(response.status).className}`}>
-                  {response.status} {response.statusText}
-                </span>
-                <span className="text-slate-400">Time <span className="font-medium text-slate-100">{response.timeMs} ms</span></span>
-                <span className="text-slate-400">Size <span className="font-medium text-slate-100">{formatSize(response.sizeBytes)}</span></span>
-              </div>
-              <CodeMirror
-                ref={resEditorRef}
-                value={displayedResBody}
-                extensions={resExtensions}
-                theme="dark"
-                height="100%"
-                className="cm-fill cm-readonly min-h-[220px] flex-1"
-                aria-label="XML response body"
-                editable={false}
-                basicSetup={{ lineNumbers: true, foldGutter: false, highlightActiveLine: false }}
-              />
-            </>
-          )}
-        </section>
-      </div>
+          </section>
 
-      {/* WSDL operations modal */}
-      <ModalFrame
-        open={wsdlModalOpen && wsdlData !== null}
-        role="dialog"
-        labelledBy="wsdl-modal-title"
-        onClose={() => setWsdlModalOpen(false)}
-        initialFocusRef={wsdlCloseBtnRef}
-        className="panel flex max-h-[min(80dvh,620px)] w-full max-w-2xl flex-col overflow-hidden shadow-2xl"
-      >
-        <header className="panel-heading flex h-12 shrink-0 items-center justify-between gap-2 px-4">
-          <h2 id="wsdl-modal-title" className="font-semibold text-slate-100">
-            WSDL Operations (SOAP {wsdlData?.soapVersion})
-          </h2>
-          <button ref={wsdlCloseBtnRef} type="button" aria-label="Close WSDL operations" onClick={() => setWsdlModalOpen(false)} className="icon-button">
-            <X size={16} aria-hidden="true" />
-          </button>
-        </header>
-        <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-4 text-xs">
-          {wsdlData && (
-            <>
-              <p className="break-all text-slate-400">
-                Service: <span className="font-mono text-slate-200">{wsdlData.serviceUrl}</span>
-              </p>
-              <ul className="space-y-2">
-                {wsdlData.operations.map((op) => (
-                  <li key={op.name} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/10 bg-[var(--surface-inset)] p-2.5">
-                    <div className="min-w-0 flex-1">
-                      <p className="font-semibold text-slate-100">{op.name}</p>
-                      {op.soapAction && <p className="truncate font-mono text-[11px] text-slate-400">SOAPAction: {op.soapAction}</p>}
-                    </div>
-                    <button type="button" onClick={() => importOperation(op)} className="send-button inline-flex min-h-[30px] items-center rounded-md px-3 text-xs font-semibold text-white">
-                      Import
+          {/* Response viewer */}
+          <section aria-label="XML response" className="panel flex min-h-0 flex-col overflow-hidden">
+            <div className="panel-heading flex h-10 shrink-0 items-center justify-between gap-2 px-3">
+              <h2 className="text-xs font-semibold uppercase tracking-wide text-slate-300">Response</h2>
+              {response && (
+                <div className="flex flex-wrap items-center gap-1">
+                  <button type="button" className="ghost-button !min-h-[26px] !px-2 text-xs" onClick={() => openEditorSearch(resEditorRef, false)} aria-label="Find in XML response" title="Find">
+                    <Search size={13} aria-hidden="true" />
+                  </button>
+                  <button type="button" className={`ghost-button !min-h-[26px] !px-2 text-xs ${wrapRes ? 'bg-white/10 text-white' : ''}`} aria-pressed={wrapRes} onClick={() => setWrapRes((w) => !w)} aria-label="Wrap XML response" title="Wrap">
+                    <WrapText size={13} aria-hidden="true" />
+                  </button>
+                  <button type="button" className="ghost-button !min-h-[26px] !px-2 text-xs" onClick={() => setShowRawRes((r) => !r)}>
+                    {showRawRes ? 'Pretty' : 'Raw'}
+                  </button>
+                  <button
+                    type="button"
+                    className="ghost-button !min-h-[26px] !px-2 text-xs disabled:!cursor-not-allowed disabled:opacity-45"
+                    disabled={!hasCompare}
+                    onClick={() => onCompare(displayedResBody)}
+                    aria-label="Compare XML response"
+                    title={hasCompare ? 'Open in Compare' : 'Compare feature is disabled for your account'}
+                  >
+                    <GitCompareArrows size={13} aria-hidden="true" />
+                  </button>
+                  {loadedSavedId && (
+                    <button
+                      type="button"
+                      className="ghost-button !min-h-[26px] !px-2 text-xs"
+                      onClick={() => setSnapshotsOpen(true)}
+                      aria-label="SOAP snapshots"
+                      title="Snapshots"
+                    >
+                      <Camera size={13} aria-hidden="true" />
                     </button>
-                  </li>
-                ))}
-              </ul>
-            </>
-          )}
+                  )}
+                  <button type="button" className="ghost-button !min-h-[26px] !px-2 text-xs" onClick={downloadXml} aria-label="Download XML response" title="Download XML">
+                    <Download size={13} aria-hidden="true" />
+                  </button>
+                  <button type="button" className="ghost-button !min-h-[26px] !px-2 text-xs" onClick={() => void copyResponse()} aria-label="Copy XML response" title="Copy">
+                    {copied ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
+                  </button>
+                </div>
+              )}
+            </div>
+            {requestError ? (
+              <p role="alert" className="m-3 rounded border border-rose-400/30 bg-rose-500/10 p-3 text-xs text-rose-100">{requestError}</p>
+            ) : !response ? (
+              <div className="grid flex-1 place-items-center p-6 text-xs text-slate-400">
+                Send a GET or POST request to inspect the XML response here.
+              </div>
+            ) : (
+              <>
+                <div className="response-meta flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 px-3 py-2 text-xs">
+                  <span className={`rounded px-2 py-0.5 font-semibold ring-1 ${statusMeta(response.status).className}`}>
+                    {response.status} {response.statusText}
+                  </span>
+                  <span className="text-slate-400">Time <span className="font-medium text-slate-100">{response.timeMs} ms</span></span>
+                  <span className="text-slate-400">Size <span className="font-medium text-slate-100">{formatSize(response.sizeBytes)}</span></span>
+                  {responseTruncated && <span className="text-amber-200">Truncated</span>}
+                </div>
+                <CodeMirror
+                  ref={resEditorRef}
+                  value={displayedResBody}
+                  extensions={resExtensions}
+                  theme="dark"
+                  height="100%"
+                  className="cm-fill cm-readonly min-h-[220px] flex-1"
+                  aria-label="XML response body"
+                  editable={false}
+                  basicSetup={{ lineNumbers: true, foldGutter: false, highlightActiveLine: false }}
+                />
+              </>
+            )}
+          </section>
         </div>
-      </ModalFrame>
-    </main>
+
+        {/* WSDL operations modal */}
+        <ModalFrame
+          open={wsdlModalOpen && wsdlData !== null}
+          role="dialog"
+          labelledBy="wsdl-modal-title"
+          onClose={() => setWsdlModalOpen(false)}
+          initialFocusRef={wsdlCloseBtnRef}
+          className="panel flex max-h-[min(80dvh,620px)] w-full max-w-2xl flex-col overflow-hidden shadow-2xl"
+        >
+          <header className="panel-heading flex h-12 shrink-0 items-center justify-between gap-2 px-4">
+            <h2 id="wsdl-modal-title" className="font-semibold text-slate-100">
+              WSDL Operations (SOAP {wsdlData?.soapVersion})
+            </h2>
+            <button ref={wsdlCloseBtnRef} type="button" aria-label="Close WSDL operations" onClick={() => setWsdlModalOpen(false)} className="icon-button">
+              <X size={16} aria-hidden="true" />
+            </button>
+          </header>
+          <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-4 text-xs">
+            {wsdlData && (
+              <>
+                <p className="break-all text-slate-400">
+                  Service: <span className="font-mono text-slate-200">{wsdlData.serviceUrl}</span>
+                </p>
+                <ul className="space-y-2">
+                  {wsdlData.operations.map((op) => (
+                    <li key={op.name} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/10 bg-[var(--surface-inset)] p-2.5">
+                      <div className="min-w-0 flex-1">
+                        <p className="font-semibold text-slate-100">{op.name}</p>
+                        {op.soapAction && <p className="truncate font-mono text-[11px] text-slate-400">SOAPAction: {op.soapAction}</p>}
+                      </div>
+                      <button type="button" onClick={() => importOperation(op)} className="send-button inline-flex min-h-[30px] items-center rounded-md px-3 text-xs font-semibold text-white">
+                        Import
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
+          </div>
+        </ModalFrame>
+
+        {snapshotsOpen && loadedSavedId && (
+          <SoapSnapshotsModal
+            requestId={loadedSavedId}
+            requestName={loadedSavedName || 'SOAP Request'}
+            currentResponse={response}
+            hasCompare={hasCompare}
+            onDiffSnapshot={(baselineBody, currentBody) => {
+              setSnapshotsOpen(false);
+              onDiffSnapshot(formatXml(baselineBody), formatXml(currentBody));
+            }}
+            onClose={() => setSnapshotsOpen(false)}
+          />
+        )}
+
+        <ConfirmModal
+          open={confirmClearHistory}
+          title="Clear SOAP history?"
+          description="All entries in your SOAP/XML history will be permanently deleted. REST Workbench history is unaffected."
+          confirmLabel="Clear history"
+          tone="danger"
+          onCancel={() => setConfirmClearHistory(false)}
+          onConfirm={() => void clearAllHistory()}
+        />
+
+        <ConfirmModal
+          open={pendingDeleteSaved !== null}
+          title="Delete saved SOAP request?"
+          description={pendingDeleteSaved ? `Delete "${pendingDeleteSaved.name}" and its snapshots?` : ''}
+          confirmLabel="Delete request"
+          tone="danger"
+          onCancel={() => setPendingDeleteSaved(null)}
+          onConfirm={() => void confirmDeleteSaved()}
+        />
+      </main>
+    </div>
   );
 }
