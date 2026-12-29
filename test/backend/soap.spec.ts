@@ -94,4 +94,152 @@ test.describe('SOAP / XML & WSDL API (v8 Wave 5)', () => {
       await request.delete(`/api/admin/users/${userId}`, { headers: adminHeaders });
     }
   });
+
+  test('SOAP-02: isolated soap_history, saved CRUD with wsdlUrl, snapshots redaction/cap, and cross-user 404', async ({
+    request,
+  }) => {
+    const adminToken = await getValidToken(request);
+    const adminHeaders = { Authorization: `Bearer ${adminToken}` };
+    const stamp = Date.now();
+    const userAName = `soapa${stamp}`;
+    const userBName = `soapb${stamp}`;
+    const password = 'soap-password-123';
+
+    const createA = await request.post('/api/admin/users', {
+      headers: adminHeaders,
+      data: { username: userAName, displayName: 'SOAP A', password, role: 'user' },
+    });
+    const createB = await request.post('/api/admin/users', {
+      headers: adminHeaders,
+      data: { username: userBName, displayName: 'SOAP B', password, role: 'user' },
+    });
+    expect(createA.status()).toBe(201);
+    expect(createB.status()).toBe(201);
+    const userAId = (await createA.json()).id as string;
+    const userBId = (await createB.json()).id as string;
+
+    const echoServer = http.createServer((_req, res) => {
+      res.writeHead(200, {
+        'Content-Type': 'text/xml; charset=utf-8',
+        Authorization: 'Bearer super-secret-upstream-token',
+      });
+      res.end('<soap:Envelope><soap:Body><Ok>true</Ok></soap:Body></soap:Envelope>');
+    });
+    await new Promise<void>((resolve) => echoServer.listen(0, '127.0.0.1', resolve));
+    const port = (echoServer.address() as { port: number }).port;
+    const endpointUrl = `http://127.0.0.1:${port}/service`;
+    const wsdlUrl = `http://127.0.0.1:${port}/service?wsdl`;
+
+    try {
+      const tokenA = await getTokenFor(request, userAName, password);
+      const tokenB = await getTokenFor(request, userBName, password);
+      const headersA = { Authorization: `Bearer ${tokenA}` };
+      const headersB = { Authorization: `Bearer ${tokenB}` };
+
+      // Execute SOAP request -> isolated soap_history, REST /api/history stays empty.
+      const execRes = await request.post('/api/soap/execute', {
+        headers: headersA,
+        data: {
+          method: 'POST',
+          url: endpointUrl,
+          wsdlUrl,
+          headers: [{ key: 'Content-Type', value: 'text/xml; charset=utf-8', enabled: true }],
+          body: '<soap:Envelope/>',
+          allowPrivateNetwork: true,
+        },
+      });
+      expect(execRes.status()).toBe(200);
+      const execData = (await execRes.json()) as { historyId: string; status: number };
+      expect(execData.status).toBe(200);
+      expect(execData.historyId).toBeTruthy();
+
+      const soapHist = (await (await request.get('/api/soap/history', { headers: headersA })).json()) as {
+        items: Array<{ id: string; wsdlUrl: string | null }>;
+      };
+      expect(soapHist.items.length).toBe(1);
+      expect(soapHist.items[0]?.wsdlUrl).toBe(wsdlUrl);
+
+      const restHist = (await (await request.get('/api/history', { headers: headersA })).json()) as unknown[];
+      expect(Array.isArray(restHist)).toBe(true);
+      expect(restHist.length).toBe(0);
+
+      // Cross-user 404 on history.
+      expect((await request.get(`/api/soap/history/${execData.historyId}`, { headers: headersB })).status()).toBe(404);
+      expect((await request.delete(`/api/soap/history/${execData.historyId}`, { headers: headersB })).status()).toBe(404);
+
+      // Saved CRUD with wsdlUrl.
+      const saveRes = await request.post('/api/soap/saved', {
+        headers: headersA,
+        data: {
+          name: 'Ping SOAP',
+          method: 'POST',
+          url: endpointUrl,
+          wsdlUrl,
+          headers: [{ key: 'Content-Type', value: 'text/xml', enabled: true }],
+          body: '<ping/>',
+          allowPrivateNetwork: true,
+        },
+      });
+      expect(saveRes.status()).toBe(201);
+      const savedId = (await saveRes.json()).id as string;
+
+      const gotSaved = (await (await request.get(`/api/soap/saved/${savedId}`, { headers: headersA })).json()) as {
+        name: string;
+        wsdlUrl: string | null;
+      };
+      expect(gotSaved.name).toBe('Ping SOAP');
+      expect(gotSaved.wsdlUrl).toBe(wsdlUrl);
+
+      // Cross-user 404 on saved.
+      expect((await request.get(`/api/soap/saved/${savedId}`, { headers: headersB })).status()).toBe(404);
+      expect((await request.patch(`/api/soap/saved/${savedId}`, { headers: headersB, data: { name: 'Hack' } })).status()).toBe(404);
+      expect((await request.delete(`/api/soap/saved/${savedId}`, { headers: headersB })).status()).toBe(404);
+
+      // Snapshot redaction + cap of 10.
+      const snapRes = await request.post(`/api/soap/saved/${savedId}/snapshots`, {
+        headers: headersA,
+        data: {
+          label: 'baseline-1',
+          statusCode: 200,
+          headers: { 'content-type': 'text/xml', authorization: 'Bearer secret' },
+          body: '<ok/>',
+        },
+      });
+      expect(snapRes.status()).toBe(201);
+      const snapData = (await snapRes.json()) as { id: string; headers: Record<string, string> };
+      expect(snapData.headers.authorization).toBe('[REDACTED]');
+
+      // Cross-user 404 on snapshot.
+      expect((await request.get(`/api/soap/saved/${savedId}/snapshots`, { headers: headersB })).status()).toBe(404);
+      expect((await request.delete(`/api/soap/snapshots/${snapData.id}`, { headers: headersB })).status()).toBe(404);
+
+      // Fill up to 10 snapshots and assert 11th returns 409.
+      for (let i = 2; i <= 10; i++) {
+        const r = await request.post(`/api/soap/saved/${savedId}/snapshots`, {
+          headers: headersA,
+          data: { label: `baseline-${i}`, statusCode: 200, headers: {}, body: `<ok>${i}</ok>` },
+        });
+        expect(r.status()).toBe(201);
+      }
+      const capRes = await request.post(`/api/soap/saved/${savedId}/snapshots`, {
+        headers: headersA,
+        data: { label: 'baseline-11', statusCode: 200, headers: {}, body: '<ok>11</ok>' },
+      });
+      expect(capRes.status()).toBe(409);
+
+      // Delete snapshot & saved request.
+      expect((await request.delete(`/api/soap/snapshots/${snapData.id}`, { headers: headersA })).status()).toBe(200);
+      expect((await request.delete(`/api/soap/saved/${savedId}`, { headers: headersA })).status()).toBe(200);
+
+      // Audit events recorded.
+      const savedCreatedAudit = await (await request.get('/api/admin/audit?action=soap.saved_created&limit=10', { headers: adminHeaders })).text();
+      expect(savedCreatedAudit).toContain('soap.saved_created');
+      const snapCreatedAudit = await (await request.get('/api/admin/audit?action=soap.snapshot_created&limit=10', { headers: adminHeaders })).text();
+      expect(snapCreatedAudit).toContain('soap.snapshot_created');
+    } finally {
+      await new Promise<void>((resolve) => echoServer.close(() => resolve()));
+      await request.delete(`/api/admin/users/${userAId}`, { headers: adminHeaders });
+      await request.delete(`/api/admin/users/${userBId}`, { headers: adminHeaders });
+    }
+  });
 });

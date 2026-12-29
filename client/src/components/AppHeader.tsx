@@ -1,4 +1,4 @@
-import { Activity, ChevronDown, Code2, GitCompareArrows, HeartPulse, KeyRound, LockKeyhole, LogOut, MessageSquare, PanelLeftClose, PanelLeftOpen, Play, Rows3, ShieldCheck, Webhook } from 'lucide-react';
+import { Activity, ChevronDown, Code2, FileText, GitCompareArrows, HeartPulse, KeyRound, LockKeyhole, LogOut, MessageSquare, PanelLeftClose, PanelLeftOpen, Play, Rows3, ShieldCheck, Webhook } from 'lucide-react';
 import type { PageView } from '../types';
 import { IconButton } from './ui';
 
@@ -11,6 +11,7 @@ const PAGE_TABS: Array<{ id: PageView; label: string; icon?: typeof GitCompareAr
   { id: 'mocks', label: 'API Mock', icon: Webhook },
   { id: 'compare', label: 'Compare', icon: GitCompareArrows },
   { id: 'webtoken', label: 'Web Token', icon: KeyRound },
+  { id: 'docs', label: 'Docs', icon: FileText },
 ];
 
 export function AppHeader({
@@ -59,7 +60,7 @@ export function AppHeader({
   }
 
   return (
-    <header className="topbar flex shrink-0 items-center justify-between gap-2 px-3 sm:gap-3 sm:px-4">
+    <header className="topbar flex shrink-0 items-center justify-between gap-2 px-3 sm:gap-3 sm:px-4 print:hidden">
       <div className="flex min-w-0 items-center gap-2">
         {hasWorkbench && (
           <IconButton label={historyVisible ? 'Hide request sidebar' : 'Show request sidebar'} tooltipAlign="left" aria-expanded={historyVisible} aria-controls={isWide ? 'history-rail' : 'history-drawer'} onClick={onToggleHistory}>

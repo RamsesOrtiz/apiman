@@ -162,3 +162,9 @@ export function monitorsMinIntervalSec(): number {
   const value = Math.floor(Number.isFinite(parsed) ? parsed : 60);
   return Math.min(3600, Math.max(30, value));
 }
+
+export function docsMaxPerUser(): number {
+  const parsed = Number(process.env.APIMAN_DOCS_MAX_PER_USER);
+  const value = Math.floor(Number.isFinite(parsed) ? parsed : 100);
+  return Math.min(500, Math.max(10, value));
+}

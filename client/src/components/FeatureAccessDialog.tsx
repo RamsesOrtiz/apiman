@@ -2,7 +2,6 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { LockKeyhole, Search, ShieldCheck, X } from 'lucide-react';
 import type { AdminUser, FeatureDescriptor, FeatureKey } from '../types';
 import { ModalFrame } from './Modal';
-import { IconButton } from './ui';
 
 const UI_HEADERS = { 'X-Apiman-Client': 'local-ui' } as const;
 
@@ -12,7 +11,7 @@ function sameKeySet(a: readonly FeatureKey[], b: readonly FeatureKey[]): boolean
   return a.every((key) => setB.has(key));
 }
 
-/** Admin dialog for managing per-user Feature Access (Workbench, Compare, Web Token, and future features). */
+/** Admin dialog for managing per-user Feature Access using a user dropdown and right-side feature panel. */
 export function FeatureAccessDialog({
   currentUserId,
   onClose,
@@ -25,6 +24,7 @@ export function FeatureAccessDialog({
   const filterInputRef = useRef<HTMLInputElement>(null);
   const [catalog, setCatalog] = useState<FeatureDescriptor[]>([]);
   const [users, setUsers] = useState<AdminUser[]>([]);
+  const [selectedUserId, setSelectedUserId] = useState<string>('');
   const [drafts, setDrafts] = useState<Record<string, FeatureKey[]>>({});
   const [savingId, setSavingId] = useState<string | null>(null);
   const [filterOpen, setFilterOpen] = useState(false);
@@ -51,6 +51,11 @@ export function FeatureAccessDialog({
         nextDrafts[user.id] = [...(user.features ?? [])];
       }
       setDrafts(nextDrafts);
+      setSelectedUserId((current) => {
+        if (current && nextUsers.some((u) => u.id === current)) return current;
+        const firstRegular = nextUsers.find((u) => u.role !== 'admin');
+        return firstRegular?.id ?? nextUsers[0]?.id ?? '';
+      });
       setError('');
     } catch {
       setError('Could not load feature access settings.');
@@ -61,6 +66,29 @@ export function FeatureAccessDialog({
     void loadData();
   }, [loadData]);
 
+  const normalizedQuery = filterQuery.trim().toLowerCase();
+  const visibleUsers = normalizedQuery
+    ? users.filter((user) => `${user.displayName} ${user.username} ${user.role}`.toLowerCase().includes(normalizedQuery))
+    : users;
+
+  // Keep dropdown selection pointing at a visible user when filtering.
+  useEffect(() => {
+    if (visibleUsers.length === 0) return;
+    if (!visibleUsers.some((u) => u.id === selectedUserId)) {
+      setSelectedUserId(visibleUsers[0]!.id);
+    }
+  }, [visibleUsers, selectedUserId]);
+
+  const selectedUser = visibleUsers.find((u) => u.id === selectedUserId) ?? visibleUsers[0] ?? null;
+  const isAdmin = selectedUser?.role === 'admin';
+  const isSelf = selectedUser !== null && currentUserId !== null && selectedUser.id === currentUserId;
+  const locked = isAdmin || isSelf;
+  const savedFeatures = selectedUser?.features ?? [];
+  const draftFeatures = selectedUser ? (drafts[selectedUser.id] ?? savedFeatures) : [];
+  const dirty = selectedUser !== null && !locked && !sameKeySet(savedFeatures, draftFeatures);
+  const busy = selectedUser !== null && savingId === selectedUser.id;
+  const enabledCount = isAdmin ? catalog.length : draftFeatures.length;
+
   function toggleFeature(userId: string, key: FeatureKey) {
     setStatus('');
     setDrafts((current) => {
@@ -68,6 +96,24 @@ export function FeatureAccessDialog({
       const next = list.includes(key) ? list.filter((item) => item !== key) : [...list, key];
       return { ...current, [userId]: next };
     });
+  }
+
+  function setAllForSelected(enable: boolean) {
+    if (!selectedUser || locked || busy) return;
+    setStatus('');
+    setDrafts((current) => ({
+      ...current,
+      [selectedUser.id]: enable ? catalog.map((f) => f.key) : [],
+    }));
+  }
+
+  function resetSelected() {
+    if (!selectedUser || locked) return;
+    setStatus('');
+    setDrafts((current) => ({
+      ...current,
+      [selectedUser.id]: [...(selectedUser.features ?? [])],
+    }));
   }
 
   async function saveUser(user: AdminUser) {
@@ -107,11 +153,6 @@ export function FeatureAccessDialog({
     });
   }
 
-  const normalizedQuery = filterQuery.trim().toLowerCase();
-  const visibleUsers = normalizedQuery
-    ? users.filter((user) => `${user.displayName} ${user.username} ${user.role}`.toLowerCase().includes(normalizedQuery))
-    : users;
-
   return (
     <ModalFrame
       open
@@ -119,7 +160,7 @@ export function FeatureAccessDialog({
       labelledBy={titleId}
       onClose={onClose}
       initialFocusRef={closeBtnRef}
-      className="panel flex max-h-[min(85dvh,760px)] w-full max-w-3xl flex-col overflow-hidden shadow-2xl"
+      className="panel flex max-h-[min(85dvh,760px)] w-full max-w-4xl flex-col overflow-hidden shadow-2xl"
     >
       <header className="panel-heading flex h-12 shrink-0 items-center justify-between gap-2 px-4">
         <h2 id={titleId} className="inline-flex items-center gap-2 font-semibold text-slate-100">
@@ -141,6 +182,7 @@ export function FeatureAccessDialog({
           </button>
         </div>
       </header>
+
       {filterOpen && (
         <div id="feature-access-filter-bar" className="shrink-0 border-b border-white/10 px-4 py-2">
           <label className="search-box flex items-center gap-2 rounded-md px-2.5">
@@ -163,58 +205,113 @@ export function FeatureAccessDialog({
         </div>
       )}
 
-      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
-        <p className="text-xs leading-5 text-slate-400">
-          Control which tabs and capabilities each user can access. Administrators always retain full access. Revoking a feature ends that user&apos;s active sessions immediately.
+      <div className="min-h-0 flex-1 overflow-y-auto p-4">
+        <p className="mb-3 text-xs leading-5 text-slate-400">
+          Select a user on the left to inspect and update their feature permissions on the right. Administrators always retain full access. Revoking a feature ends that user&apos;s active sessions immediately.
         </p>
 
-        {error && <p role="alert" className="rounded border border-rose-400/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-100">{error}</p>}
-        {status && <p role="status" className="rounded border border-emerald-400/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-100">{status}</p>}
+        {error && <p role="alert" className="mb-3 rounded border border-rose-400/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-100">{error}</p>}
+        {status && <p role="status" className="mb-3 rounded border border-emerald-400/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-100">{status}</p>}
 
-        <div className="space-y-2.5">
-          {visibleUsers.map((user) => {
-            const isAdmin = user.role === 'admin';
-            const isSelf = currentUserId !== null && user.id === currentUserId;
-            const locked = isAdmin || isSelf;
-            const savedFeatures = user.features ?? [];
-            const draftFeatures = drafts[user.id] ?? savedFeatures;
-            const dirty = !locked && !sameKeySet(savedFeatures, draftFeatures);
-            const busy = savingId === user.id;
+        {users.length === 0 && !error ? (
+          <p className="py-8 text-center text-xs text-slate-500">Loading users…</p>
+        ) : visibleUsers.length === 0 ? (
+          <p className="py-8 text-center text-xs text-slate-400">No users match &ldquo;{filterQuery.trim()}&rdquo;.</p>
+        ) : (
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-[minmax(0,38%)_minmax(0,62%)]">
+            {/* Left: User dropdown & summary */}
+            <div className="space-y-3">
+              <label className="block space-y-1.5 text-xs">
+                <span className="font-semibold uppercase tracking-wide text-slate-300">
+                  User ({visibleUsers.length})
+                </span>
+                <select
+                  aria-label="Select user"
+                  value={selectedUser?.id ?? ''}
+                  onChange={(e) => {
+                    setSelectedUserId(e.target.value);
+                    setStatus('');
+                  }}
+                  className="form-input !h-10 w-full text-xs"
+                >
+                  {visibleUsers.map((user) => (
+                    <option key={user.id} value={user.id} className="bg-slate-900 text-slate-200">
+                      {user.displayName} (@{user.username}) — {user.role}
+                      {user.isActive === 0 ? ' [Disabled]' : ''}
+                    </option>
+                  ))}
+                </select>
+              </label>
 
-            return (
-              <section key={user.id} aria-label={`Feature access for ${user.username}`} className="rounded-lg border border-white/10 bg-[var(--surface-inset)] p-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <p className="truncate text-sm font-medium text-slate-100">
-                      {user.displayName} <span className="text-slate-400">@{user.username}</span>
-                      {isSelf && <span className="ml-1.5 rounded bg-sky-500/15 px-1.5 py-0.5 text-[11px] font-medium text-sky-200">You</span>}
-                      {isAdmin && (
-                        <span className="ml-1.5 inline-flex items-center gap-1 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[11px] font-medium text-emerald-200">
-                          <ShieldCheck size={11} aria-hidden="true" /> Full access
-                        </span>
-                      )}
-                    </p>
+              {selectedUser && (
+                <div className="rounded-lg border border-white/10 bg-[var(--surface-inset)] p-3 text-xs">
+                  <p className="truncate text-sm font-semibold text-slate-100">{selectedUser.displayName}</p>
+                  <p className="truncate text-slate-400">@{selectedUser.username}</p>
+                  <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                    <span className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${isAdmin ? 'bg-emerald-500/15 text-emerald-200' : 'bg-slate-600/40 text-slate-200'}`}>
+                      {isAdmin ? 'Admin' : 'User'}
+                    </span>
+                    <span className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${selectedUser.isActive === 1 ? 'bg-sky-500/15 text-sky-200' : 'bg-rose-500/15 text-rose-200'}`}>
+                      {selectedUser.isActive === 1 ? 'Active' : 'Disabled'}
+                    </span>
+                    {isSelf && (
+                      <span className="rounded bg-sky-500/15 px-1.5 py-0.5 text-[11px] font-medium text-sky-200">
+                        You
+                      </span>
+                    )}
+                    <span className="ml-auto text-[11px] text-slate-400">
+                      {enabledCount} / {catalog.length} enabled
+                    </span>
                   </div>
+                  {isAdmin && (
+                    <p className="mt-2.5 inline-flex items-center gap-1.5 text-[11px] text-emerald-200">
+                      <ShieldCheck size={13} aria-hidden="true" /> Administrators always retain full access.
+                    </p>
+                  )}
+                  {!isAdmin && isSelf && (
+                    <p className="mt-2.5 text-[11px] text-amber-200">
+                      You cannot edit your own feature permissions.
+                    </p>
+                  )}
+                  {dirty && (
+                    <p className="mt-2.5 text-[11px] text-amber-200">
+                      Unsaved changes for @{selectedUser.username}.
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Right: Features for selected user */}
+            {selectedUser && (
+              <section
+                aria-label={`Feature access for ${selectedUser.username}`}
+                className="flex flex-col rounded-lg border border-white/10 bg-[var(--surface-inset)] p-3"
+              >
+                <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] pb-2">
+                  <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-300">
+                    Features ({enabledCount}/{catalog.length})
+                  </h3>
                   {!locked && (
-                    <button
-                      type="button"
-                      disabled={!dirty || busy}
-                      onClick={() => void saveUser(user)}
-                      className="send-button inline-flex min-h-[30px] items-center rounded-md px-3 text-xs font-semibold text-white disabled:!cursor-not-allowed disabled:opacity-45"
-                    >
-                      {busy ? 'Saving…' : 'Save'}
-                    </button>
+                    <div className="flex items-center gap-2 text-[11px]">
+                      <button type="button" disabled={busy} onClick={() => setAllForSelected(true)} className="text-button">
+                        Enable all
+                      </button>
+                      <span className="text-slate-600">·</span>
+                      <button type="button" disabled={busy} onClick={() => setAllForSelected(false)} className="text-button">
+                        Disable all
+                      </button>
+                    </div>
                   )}
                 </div>
 
-                <div className="mt-2.5 flex flex-wrap gap-2">
+                <div className="space-y-2">
                   {catalog.map((feature) => {
                     const checked = isAdmin ? true : draftFeatures.includes(feature.key);
                     return (
                       <label
                         key={feature.key}
-                        title={feature.description}
-                        className={`inline-flex items-center gap-2 rounded-md border px-2.5 py-1.5 text-xs ${
+                        className={`flex items-start gap-2.5 rounded-md border px-3 py-2 text-xs transition ${
                           locked
                             ? 'cursor-not-allowed border-white/[0.06] text-slate-400'
                             : checked
@@ -226,28 +323,53 @@ export function FeatureAccessDialog({
                           type="checkbox"
                           checked={checked}
                           disabled={locked || busy}
-                          onChange={() => toggleFeature(user.id, feature.key)}
-                          aria-label={`${feature.label} access for ${user.username}`}
-                          className="accent-sky-400"
+                          onChange={() => toggleFeature(selectedUser.id, feature.key)}
+                          aria-label={`${feature.label} access for ${selectedUser.username}`}
+                          className="mt-0.5 accent-sky-400"
                         />
-                        <span className="font-medium">{feature.label}</span>
+                        <span className="min-w-0 flex-1">
+                          <span className="flex flex-wrap items-center gap-2">
+                            <span className="font-semibold">{feature.label}</span>
+                            <span className="rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-[10px] text-slate-400">
+                              {feature.enforcement === 'server+ui' ? 'Server + UI' : 'UI'}
+                            </span>
+                          </span>
+                          <span className="mt-0.5 block text-[11px] leading-4 text-slate-400">
+                            {feature.description}
+                          </span>
+                        </span>
                       </label>
                     );
                   })}
                 </div>
+
+                {!locked && (
+                  <div className="mt-3 flex items-center justify-end gap-2 border-t border-white/[0.08] pt-3">
+                    <button
+                      type="button"
+                      disabled={!dirty || busy}
+                      onClick={resetSelected}
+                      className="secondary-button !min-h-[30px] !px-2.5 text-xs disabled:!cursor-not-allowed disabled:opacity-45"
+                    >
+                      Reset
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!dirty || busy}
+                      onClick={() => void saveUser(selectedUser)}
+                      className="send-button inline-flex min-h-[30px] items-center rounded-md px-3 text-xs font-semibold text-white disabled:!cursor-not-allowed disabled:opacity-45"
+                    >
+                      {busy ? 'Saving…' : 'Save'}
+                    </button>
+                  </div>
+                )}
               </section>
-            );
-          })}
-          {users.length === 0 && !error && (
-            <p className="py-6 text-center text-xs text-slate-500">Loading users…</p>
-          )}
-          {visibleUsers.length === 0 && users.length > 0 && (
-            <p className="py-6 text-center text-xs text-slate-400">No users match &ldquo;{filterQuery.trim()}&rdquo;.</p>
-          )}
-        </div>
+            )}
+          </div>
+        )}
       </div>
+
       <footer className="panel-footer flex shrink-0 items-center justify-end px-4">
-        <IconButton label="Close" onClick={onClose} className="!hidden"><X size={16} /></IconButton>
         <button type="button" className="secondary-button !min-h-[30px] text-xs" onClick={onClose}>Done</button>
       </footer>
     </ModalFrame>

@@ -1,4 +1,6 @@
 import {
+  Suspense,
+  lazy,
   useEffect,
   useRef,
   useState,
@@ -38,6 +40,10 @@ import {
   urlWithParams,
 } from './utils/http';
 import { LoginScreen } from './components/LoginScreen';
+import { ImportCurlModal } from './components/ImportCurlModal';
+import { EnvironmentsDialog } from './components/EnvironmentsDialog';
+import { CollectionsTransferModal } from './components/CollectionsTransferModal';
+import { FeatureAccessDialog } from './components/FeatureAccessDialog';
 import { UsersDialog } from './components/UsersDialog';
 import { HistoryPanel, RailTabs, SavedPanel } from './components/Sidebar';
 import { ResponsePane } from './components/ResponsePane';
@@ -48,17 +54,19 @@ import { AuditLogDialog } from './components/AuditLogDialog';
 import { AssertionsDialog } from './components/AssertionsDialog';
 import { SnapshotsModal } from './components/SnapshotsModal';
 import { TicketsDialog } from './components/TicketsDialog';
-import { CompareView } from './components/CompareView';
-import { WebTokenView } from './components/WebTokenView';
-import { ImportCurlModal } from './components/ImportCurlModal';
-import { EnvironmentsDialog } from './components/EnvironmentsDialog';
-import { CollectionsTransferModal } from './components/CollectionsTransferModal';
-import { FeatureAccessDialog } from './components/FeatureAccessDialog';
 import { MocksView } from './components/MocksView';
-import { LoadTestView } from './components/LoadTestView';
-import { MonitorsView } from './components/MonitorsView';
 import { RunnerView } from './components/RunnerView';
-import { SoapXmlView } from './components/SoapXmlView';
+
+const CompareView = lazy(() => import('./components/CompareView').then((m) => ({ default: m.CompareView })));
+const WebTokenView = lazy(() => import('./components/WebTokenView').then((m) => ({ default: m.WebTokenView })));
+const LoadTestView = lazy(() => import('./components/LoadTestView').then((m) => ({ default: m.LoadTestView })));
+const MonitorsView = lazy(() => import('./components/MonitorsView').then((m) => ({ default: m.MonitorsView })));
+const SoapXmlView = lazy(() => import('./components/SoapXmlView').then((m) => ({ default: m.SoapXmlView })));
+const DocsView = lazy(() => import('./components/DocsView').then((m) => ({ default: m.DocsView })));
+
+const viewFallback = (
+  <div className="grid flex-1 place-items-center text-xs text-slate-400">Loading view…</div>
+);
 import { TemplateInput } from './components/TemplateInput';
 import { AppHeader } from './components/AppHeader';
 import { RequestToolbar } from './components/RequestToolbar';
@@ -658,6 +666,7 @@ function App() {
   const hasLoadTest = allowedViews.includes('loadtest');
   const hasMonitors = allowedViews.includes('monitors');
   const hasSoap = allowedViews.includes('soap');
+  const hasDocs = allowedViews.includes('docs');
   const hasMocks = allowedViews.includes('mocks');
   const hasCompare = allowedViews.includes('compare');
   const hasWebToken = allowedViews.includes('webtoken');
@@ -892,23 +901,36 @@ function App() {
 
       {hasLoadTest && (
         <div className={`min-h-0 flex-1 ${pageView === 'loadtest' ? 'flex' : 'hidden'}`}>
-          <LoadTestView active={pageView === 'loadtest'} />
+          <Suspense fallback={viewFallback}>
+            <LoadTestView active={pageView === 'loadtest'} />
+          </Suspense>
         </div>
       )}
 
       {hasMonitors && (
         <div className={`min-h-0 flex-1 ${pageView === 'monitors' ? 'flex' : 'hidden'}`}>
-          <MonitorsView active={pageView === 'monitors'} />
+          <Suspense fallback={viewFallback}>
+            <MonitorsView active={pageView === 'monitors'} />
+          </Suspense>
         </div>
       )}
 
       {hasSoap && (
         <div className={`min-h-0 flex-1 ${pageView === 'soap' ? 'flex' : 'hidden'}`}>
-          <SoapXmlView
-            hasWorkbench={hasWorkbench}
-            workspaceId={workspaceId}
-            onSavedToWorkbench={() => { void loadSavedData(); }}
-          />
+          <Suspense fallback={viewFallback}>
+            <SoapXmlView
+              hasCompare={hasCompare}
+              onCompare={(leftBody) => {
+                setCompareIncomingLeft(leftBody);
+                setPageView('compare');
+              }}
+              onDiffSnapshot={(baselineBody, currentBody) => {
+                setCompareIncomingLeft(baselineBody);
+                setCompareIncomingRight(currentBody);
+                setPageView('compare');
+              }}
+            />
+          </Suspense>
         </div>
       )}
 
@@ -932,18 +954,42 @@ function App() {
 
       {hasCompare && (
         <div className={`min-h-0 flex-1 ${pageView === 'compare' ? 'flex' : 'hidden'}`}>
-          <CompareView
-            incomingLeft={compareIncomingLeft}
-            incomingRight={compareIncomingRight}
-            onConsumeIncomingLeft={() => setCompareIncomingLeft(null)}
-            onConsumeIncomingRight={() => setCompareIncomingRight(null)}
-          />
+          <Suspense fallback={viewFallback}>
+            <CompareView
+              incomingLeft={compareIncomingLeft}
+              incomingRight={compareIncomingRight}
+              onConsumeIncomingLeft={() => setCompareIncomingLeft(null)}
+              onConsumeIncomingRight={() => setCompareIncomingRight(null)}
+            />
+          </Suspense>
         </div>
       )}
 
       {hasWebToken && (
         <div className={`min-h-0 flex-1 ${pageView === 'webtoken' ? 'flex' : 'hidden'}`}>
-          <WebTokenView />
+          <Suspense fallback={viewFallback}>
+            <WebTokenView />
+          </Suspense>
+        </div>
+      )}
+
+      {hasDocs && (
+        <div className={`min-h-0 flex-1 ${pageView === 'docs' ? 'flex' : 'hidden'}`}>
+          <Suspense fallback={viewFallback}>
+            <DocsView
+              hasWorkbench={hasWorkbench}
+              hasSoap={hasSoap}
+              onOpenRestRequest={(requestId) => {
+                if (!hasWorkbench) return;
+                setPageView('workbench');
+                void restoreSavedRequest(requestId);
+              }}
+              onOpenSoapRequest={() => {
+                if (!hasSoap) return;
+                setPageView('soap');
+              }}
+            />
+          </Suspense>
         </div>
       )}
         </>

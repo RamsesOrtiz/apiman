@@ -17,6 +17,7 @@ import {
   resolveActiveSession,
 } from './session.js';
 import { registerAdminRoutes } from './routes/admin.js';
+import { registerDocsRoutes } from './routes/docs.js';
 import { registerEnvironmentRoutes } from './routes/environments.js';
 import { registerHistoryRoutes } from './routes/history.js';
 import { registerLoadTestRoutes } from './routes/loadtest.js';
@@ -139,6 +140,7 @@ export function createDataApi(): Hono<{ Variables: { userId: string } }> {
   registerSavedRoutes(api);
   registerSnapshotRoutes(api);
   registerSoapRoutes(api);
+  registerDocsRoutes(api);
   registerHistoryRoutes(api);
   registerEnvironmentRoutes(api);
   registerRunnerRoutes(api);

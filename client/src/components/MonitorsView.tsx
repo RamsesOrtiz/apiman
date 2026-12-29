@@ -3,6 +3,7 @@ import { HeartPulse, Play, Plus, RefreshCw, Save, Trash2 } from 'lucide-react';
 import type { HttpMethod } from '../types';
 import { methodStyles } from '../utils/http';
 import { ConfirmModal } from './Modal';
+import { MonitorTimelineChart, type MonitorRunPoint } from './monitors/MonitorTimelineChart';
 
 interface MonitorItem {
   id: string;
@@ -22,15 +23,7 @@ interface MonitorItem {
   consecutiveFailures: number;
 }
 
-interface MonitorRun {
-  id: string;
-  monitorId: string;
-  statusCode: number | null;
-  timeMs: number;
-  outcome: 'passed' | 'failed' | 'error';
-  error: string | null;
-  checkedAt: string;
-}
+type MonitorRun = MonitorRunPoint;
 
 interface RequestOption {
   id: string;
@@ -55,47 +48,6 @@ function isMockUrl(rawUrl: string): boolean {
   } catch {
     return /\/api\/mock(?:\/|$|\?|#)/i.test(trimmed);
   }
-}
-
-function LatencySparkline({ runs }: { runs: MonitorRun[] }) {
-  const ordered = [...runs].reverse();
-  if (ordered.length === 0) {
-    return (
-      <div className="grid h-16 place-items-center rounded-lg border border-dashed border-white/10 text-[11px] text-slate-500">
-        No checks recorded yet
-      </div>
-    );
-  }
-  const width = 320;
-  const height = 56;
-  const pad = 6;
-  const maxMs = Math.max(20, ...ordered.map((r) => r.timeMs));
-  const points = ordered
-    .map((r, i) => {
-      const x = ordered.length === 1 ? width / 2 : pad + (i / (ordered.length - 1)) * (width - pad * 2);
-      const y = height - pad - (r.timeMs / maxMs) * (height - pad * 2);
-      return `${x.toFixed(1)},${y.toFixed(1)}`;
-    })
-    .join(' ');
-  return (
-    <svg role="img" aria-label={`Latency sparkline for ${ordered.length} checks`} viewBox={`0 0 ${width} ${height}`} className="h-16 w-full rounded-lg border border-white/10 bg-[var(--surface-inset)]">
-      <title>Monitor latency sparkline (max {maxMs} ms)</title>
-      <polyline fill="none" stroke="rgba(56,189,248,0.9)" strokeWidth="2" points={points} />
-      {ordered.map((r, i) => {
-        const x = ordered.length === 1 ? width / 2 : pad + (i / (ordered.length - 1)) * (width - pad * 2);
-        const y = height - pad - (r.timeMs / maxMs) * (height - pad * 2);
-        return (
-          <circle
-            key={r.id}
-            cx={x}
-            cy={y}
-            r="2.5"
-            fill={r.outcome === 'passed' ? 'rgb(52,211,153)' : 'rgb(251,113,133)'}
-          />
-        );
-      })}
-    </svg>
-  );
 }
 
 export function MonitorsView({ active }: { active: boolean }) {
@@ -476,7 +428,7 @@ export function MonitorsView({ active }: { active: boolean }) {
             {selectedMonitor && (
               <div className="space-y-2">
                 <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-300">Recent Checks ({runs.length})</h3>
-                <LatencySparkline runs={runs} />
+                <MonitorTimelineChart runs={runs} monitorName={selectedMonitor.name} />
                 {runs.length > 0 && (
                   <div className="overflow-x-auto">
                     <table className="w-full min-w-[420px] border-collapse text-left text-xs">

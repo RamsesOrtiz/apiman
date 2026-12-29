@@ -49,6 +49,10 @@ export class FeatureAccessDialog {
     return this.root.getByRole('searchbox', { name: 'Filter users in feature access' });
   }
 
+  get userSelect(): Locator {
+    return this.root.getByLabel('Select user');
+  }
+
   userSection(username: string): Locator {
     return this.root.getByRole('region', { name: `Feature access for ${username}` });
   }

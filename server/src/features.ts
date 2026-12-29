@@ -2,7 +2,7 @@ import type { MiddlewareHandler } from 'hono';
 import { getUserById } from './auth.js';
 import { db } from './db.js';
 
-export const FEATURE_KEYS = ['workbench', 'compare', 'webtoken', 'runner', 'mocks', 'loadtest', 'monitors', 'soap'] as const;
+export const FEATURE_KEYS = ['workbench', 'compare', 'webtoken', 'runner', 'mocks', 'loadtest', 'monitors', 'soap', 'docs'] as const;
 export type FeatureKey = (typeof FEATURE_KEYS)[number];
 
 export interface FeatureDescriptor {
@@ -67,6 +67,13 @@ export const FEATURE_CATALOG: readonly FeatureDescriptor[] = [
     key: 'soap',
     label: 'SOAP / XML',
     description: 'Build GET/POST XML and SOAP requests and safely inspect/import operations from WSDL URLs.',
+    defaultEnabled: true,
+    enforcement: 'server+ui',
+  },
+  {
+    key: 'docs',
+    label: 'Docs',
+    description: 'Create styled personal notes and API docs with safe Markdown, tags, exports, and request links.',
     defaultEnabled: true,
     enforcement: 'server+ui',
   },
