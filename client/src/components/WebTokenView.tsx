@@ -14,10 +14,12 @@ import {
 import { editorSearchExtension, openEditorSearch } from '../utils/editorSearch';
 import { isMac } from '../utils/http';
 import { decodeJwt } from '../utils/jwt';
+import { useTheme } from '../theme';
 
 const JSON_SEARCH_EXTENSIONS = [json(), editorSearchExtension];
 
 export function WebTokenView() {
+  const { theme } = useTheme();
   const payloadEditorRef = useRef<ReactCodeMirrorRef | null>(null);
   const [token, setToken] = useState('');
   const [notice, setNotice] = useState('');
@@ -158,7 +160,7 @@ export function WebTokenView() {
               <CodeMirror
                 value={decoded?.ok ? decoded.headerJson : ''}
                 extensions={[json()]}
-                theme="dark"
+                theme={theme}
                 height="100%"
                 className="cm-fill"
                 aria-label="Decoded Header JSON"
@@ -200,7 +202,7 @@ export function WebTokenView() {
               ref={payloadEditorRef}
               value={decoded?.ok ? decoded.payloadJson : ''}
               extensions={JSON_SEARCH_EXTENSIONS}
-              theme="dark"
+              theme={theme}
               height="100%"
               className="cm-fill cm-readonly"
               aria-label="Decoded Payload JSON"

@@ -1,6 +1,6 @@
 # APIman — Architecture Map
 
-**Last updated:** 2026-12-29 (SQLite schema v16, branch `v9-mvp`)
+**Last updated:** 2026-12-29 (SQLite schema v17, branch `feat/theme-toggle`)
 **Maintained by:** [`.agents/skills/architecture-map/SKILL.md`](.agents/skills/architecture-map/SKILL.md)
 
 Read this file first (alongside [`plans/PROGRESS.md`](plans/PROGRESS.md)) to locate the exact modules you need without scanning the entire repository. Only **tracked** files are listed — git-ignored runtime, secret, build, and temp files are excluded.
@@ -80,6 +80,7 @@ Config & assets: `client/package.json`, `client/package-lock.json`, `client/tsco
 |---|---|
 | `client/src/App.tsx` | Top-level state/layout orchestrator: auth/session gate, allowed view routing, `React.lazy` + `Suspense` code-splitting for secondary views, resizable History/Saved sidebar (`220px–520px`), modals, keyboard shortcuts. |
 | `client/src/types.ts` | Shared client types (`HttpMethod`, `PageView`, `FeatureKey`, `FeatureDescriptor`, `ProxyAuthConfig`, `Environment*`, `HistoryItem`, `Saved*`, `AdminUser`). |
+| `client/src/theme.tsx` | `ThemeProvider` / `useTheme()` context for per-user Dark/Light mode (`PATCH /api/account/theme`) and dynamic CodeMirror themes. |
 | `client/src/hooks/useEnvironments.ts` | Load environments and switch active environment. |
 | `client/src/hooks/useHistory.ts` | Load, filter, prepend, and clear request history state. |
 | `client/src/hooks/useSavedRequests.ts` | Load workspace tree, move, duplicate, and reorder collections/requests. |

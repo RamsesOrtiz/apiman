@@ -20,6 +20,7 @@ import type { ProxyResponse, ResponseTab, WorkView } from '../types';
 import { editorSearchExtension, isJsonPayload, lineWrappingExtension, openEditorSearch } from '../utils/editorSearch';
 import { formatSize, isMac, statusMeta } from '../utils/http';
 import { IconButton, TabList } from './ui';
+import { useTheme } from '../theme';
 
 const JSON_SEARCH_EXT = [json(), editorSearchExtension];
 const JSON_SEARCH_WRAP_EXT = [json(), editorSearchExtension, lineWrappingExtension];
@@ -101,6 +102,7 @@ export function ResponsePane({
   onCopy: () => void;
   onClear: () => void;
 }) {
+  const { theme } = useTheme();
   const editorRef = useRef<ReactCodeMirrorRef | null>(null);
   const [wrapLines, setWrapLines] = useState(false);
   const [showRaw, setShowRaw] = useState(false);
@@ -221,7 +223,7 @@ export function ResponsePane({
                 ref={editorRef}
                 value={displayedBody}
                 extensions={extensions}
-                theme="dark"
+                theme={theme}
                 height="100%"
                 className="cm-fill cm-readonly"
                 aria-label="Response body"

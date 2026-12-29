@@ -752,8 +752,8 @@ export function DocsView({
                   aria-label={`Text color ${opt.label}`}
                   title={opt.label}
                   onClick={() => setTextColor(opt.value)}
-                  className={`h-4 w-4 rounded-full ${opt.swatchClass} ring-2 transition ${
-                    textColor === opt.value ? 'ring-white scale-110' : 'ring-transparent opacity-70 hover:opacity-100'
+                  className={`h-4 w-4 rounded-full border border-slate-500/40 ${opt.swatchClass} ring-2 transition ${
+                    textColor === opt.value ? 'ring-white scale-110' : 'ring-transparent opacity-80 hover:opacity-100'
                   }`}
                 />
               ))}
