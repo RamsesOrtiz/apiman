@@ -540,3 +540,216 @@ button:disabled { cursor: not-allowed; }
     background: #fff !important;
   }
 }
+
+/* ---------- Light Theme ([data-theme="light"]) ---------- */
+:root[data-theme="light"] {
+  --bg: #f1f5f9;
+  --surface: #ffffff;
+  --surface-raised: #f8fafc;
+  --surface-inset: #f8fafc;
+  --border: rgba(15, 23, 42, .12);
+  --border-strong: rgba(15, 23, 42, .22);
+  --text: #0f172a;
+  --text-muted: #475569;
+  --placeholder: #64748b;
+  --accent: #2563eb;
+  --accent-hover: #1d4ed8;
+  --accent-soft: rgba(37, 99, 235, .10);
+  --focus: #2563eb;
+  color-scheme: light;
+}
+
+:root[data-theme="light"] .topbar,
+:root[data-theme="light"] .sidebar {
+  background: #ffffff;
+}
+
+:root[data-theme="light"] .workspace {
+  scrollbar-color: #cbd5e1 transparent;
+}
+
+:root[data-theme="light"] .drawer {
+  box-shadow: 12px 0 32px rgba(15, 23, 42, .14);
+}
+
+:root[data-theme="light"] .history-item:hover {
+  background: rgba(15, 23, 42, .04);
+}
+
+:root[data-theme="light"] .menu {
+  background: #ffffff;
+  border-color: var(--border-strong);
+  box-shadow: 0 12px 28px rgba(15, 23, 42, .12);
+}
+
+:root[data-theme="light"] .tip {
+  background: #0f172a;
+  color: #f8fafc;
+}
+
+:root[data-theme="light"] .ghost-button,
+:root[data-theme="light"] .icon-button,
+:root[data-theme="light"] .text-button {
+  color: #0f172a;
+}
+
+:root[data-theme="light"] .icon-button:hover,
+:root[data-theme="light"] .ghost-button:hover,
+:root[data-theme="light"] .text-button:hover {
+  background: rgba(15, 23, 42, .08);
+  color: #000000;
+}
+
+:root[data-theme="light"] .ring-white {
+  --tw-ring-color: #0f172a;
+}
+
+:root[data-theme="light"] .bg-slate-100 {
+  background-color: #0f172a;
+}
+
+:root[data-theme="light"] .secondary-button {
+  background: #f8fafc;
+  color: #0f172a;
+  border-color: var(--border-strong);
+}
+:root[data-theme="light"] .secondary-button:hover:not(:disabled) {
+  background: #e2e8f0;
+}
+
+:root[data-theme="light"] .tab-active {
+  color: #0f172a;
+}
+:root[data-theme="light"] .tab-button:hover {
+  color: #0f172a;
+}
+:root[data-theme="light"] .tab-count {
+  background: rgba(15, 23, 42, .08);
+  color: #334155;
+}
+
+:root[data-theme="light"] .segmented-active {
+  color: #0f172a;
+}
+
+:root[data-theme="light"] .form-input,
+:root[data-theme="light"] .kv-input {
+  background: #ffffff;
+  color: #0f172a;
+  border-color: var(--border-strong);
+}
+
+:root[data-theme="light"] select option {
+  background: #ffffff !important;
+  color: #0f172a !important;
+}
+
+/* Scoped compatibility overrides for dark-first Tailwind utility classes */
+:root[data-theme="light"] .text-slate-100,
+:root[data-theme="light"] .text-slate-200 {
+  color: #0f172a;
+}
+:root[data-theme="light"] .text-slate-300 {
+  color: #334155;
+}
+:root[data-theme="light"] .text-slate-400 {
+  color: #475569;
+}
+:root[data-theme="light"] .text-slate-500 {
+  color: #64748b;
+}
+
+/* High-contrast status/accent text on light surfaces */
+:root[data-theme="light"] .text-sky-100,
+:root[data-theme="light"] .text-sky-200,
+:root[data-theme="light"] .text-sky-300 {
+  color: #0369a1;
+}
+:root[data-theme="light"] .text-emerald-100,
+:root[data-theme="light"] .text-emerald-200,
+:root[data-theme="light"] .text-emerald-300 {
+  color: #047857;
+}
+:root[data-theme="light"] .text-amber-100,
+:root[data-theme="light"] .text-amber-200,
+:root[data-theme="light"] .text-amber-300 {
+  color: #b45309;
+}
+:root[data-theme="light"] .text-rose-100,
+:root[data-theme="light"] .text-rose-200,
+:root[data-theme="light"] .text-rose-300 {
+  color: #be123c;
+}
+:root[data-theme="light"] .text-violet-200,
+:root[data-theme="light"] .text-violet-300 {
+  color: #6d28d9;
+}
+
+/* Active nav / pill backgrounds that used dark slate */
+:root[data-theme="light"] .bg-slate-700,
+:root[data-theme="light"] .bg-slate-700\/80,
+:root[data-theme="light"] .bg-slate-800 {
+  background-color: #e2e8f0;
+  color: #0f172a;
+}
+:root[data-theme="light"] .bg-slate-900,
+:root[data-theme="light"] .bg-slate-900\/50 {
+  background-color: #f8fafc;
+}
+
+/* Subtle white alpha borders / dividers / hover fills */
+:root[data-theme="light"] .border-white\/10,
+:root[data-theme="light"] .border-white\/\[0\.08\],
+:root[data-theme="light"] .border-white\/\[0\.06\] {
+  border-color: rgba(15, 23, 42, .12);
+}
+:root[data-theme="light"] .divide-white\/\[0\.06\] > :not(:first-child),
+:root[data-theme="light"] .divide-white\/\[0\.08\] > :not(:first-child) {
+  border-color: rgba(15, 23, 42, .10);
+}
+:root[data-theme="light"] .bg-white\/\[0\.04\],
+:root[data-theme="light"] .bg-white\/\[0\.06\],
+:root[data-theme="light"] .bg-white\/10,
+:root[data-theme="light"] .bg-white\/15 {
+  background-color: rgba(15, 23, 42, .06);
+}
+:root[data-theme="light"] .hover\:bg-white\/\[0\.02\]:hover,
+:root[data-theme="light"] .hover\:bg-white\/\[0\.04\]:hover,
+:root[data-theme="light"] .hover\:bg-white\/\[0\.06\]:hover,
+:root[data-theme="light"] .hover\:bg-white\/10:hover {
+  background-color: rgba(15, 23, 42, .06);
+}
+
+/* CodeMirror light adjustments */
+:root[data-theme="light"] .cm-editor {
+  background-color: #ffffff;
+  color: #0f172a;
+}
+:root[data-theme="light"] .cm-gutters {
+  background-color: #f8fafc;
+  color: #64748b;
+  border-right-color: rgba(15, 23, 42, .10);
+}
+:root[data-theme="light"] .cm-panels {
+  background-color: #f8fafc;
+  color: #0f172a;
+  border-color: rgba(15, 23, 42, .14);
+}
+:root[data-theme="light"] .cm-panel.cm-search input,
+:root[data-theme="light"] .cm-panel.cm-search button {
+  background-color: #ffffff;
+  color: #0f172a;
+  border-color: rgba(15, 23, 42, .20);
+}
+
+/* Preserve white text on saturated primary buttons */
+:root[data-theme="light"] .send-button,
+:root[data-theme="light"] .bg-rose-500,
+:root[data-theme="light"] .bg-rose-500\/90 {
+  color: #ffffff;
+}
+:root[data-theme="light"] .hover\:text-slate-100:hover,
+:root[data-theme="light"] .hover\:text-slate-200:hover,
+:root[data-theme="light"] .hover\:text-white:hover {
+  color: #0f172a;
+}

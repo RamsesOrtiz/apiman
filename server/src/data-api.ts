@@ -118,6 +118,21 @@ export function createDataApi(): Hono<{ Variables: { userId: string } }> {
     return c.json({ ok: true });
   });
 
+  api.patch('/account/theme', bodyLimit({ maxSize: 4 * 1024 }), async (c) => {
+    const uid = c.get('userId');
+    const body = await parseBody(c);
+    if (!isPlainObject(body) || (body.theme !== 'dark' && body.theme !== 'light')) {
+      return apiError(c, "Theme must be 'dark' or 'light'.");
+    }
+    const theme = body.theme;
+    db.prepare('UPDATE users SET theme = ?, updated_at = ? WHERE id = ?').run(
+      theme,
+      new Date().toISOString(),
+      uid,
+    );
+    return c.json({ theme });
+  });
+
   registerAdminRoutes(api);
   registerTicketRoutes(api);
   const workbenchGuard = requireFeature('workbench');

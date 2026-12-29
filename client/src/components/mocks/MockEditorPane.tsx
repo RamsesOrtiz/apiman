@@ -6,6 +6,7 @@ import type { HttpMethod } from '../../types';
 import { editorSearchExtension, lineWrappingExtension, openEditorSearch } from '../../utils/editorSearch';
 import { isMac, methods, newRow } from '../../utils/http';
 import { KeyValueEditor } from '../ui';
+import { useTheme } from '../../theme';
 import type { MockDraft } from './mockValidation';
 
 const BODY_EXT = [json(), editorSearchExtension];
@@ -48,6 +49,7 @@ export function MockEditorPane({
   onTestInWorkbench: () => void;
   onSave: () => void;
 }) {
+  const { theme } = useTheme();
   const bodyEditorRef = useRef<ReactCodeMirrorRef | null>(null);
   const [wrapLines, setWrapLines] = useState(false);
   const bodyExtensions = useMemo(() => (wrapLines ? BODY_WRAP_EXT : BODY_EXT), [wrapLines]);
@@ -223,7 +225,7 @@ export function MockEditorPane({
               value={draft.body}
               onChange={(value) => onChangeDraft((d) => ({ ...d, body: value }))}
               extensions={bodyExtensions}
-              theme="dark"
+              theme={theme}
               height="100%"
               className="cm-fill"
               aria-label="Mock response body"

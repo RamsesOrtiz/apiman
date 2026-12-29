@@ -17,6 +17,7 @@ import {
 import { canonicalizeJson, computeLineDiff, type DiffLine, type DiffResult } from '../utils/diff';
 import { editorSearchExtension, lineWrappingExtension, openEditorSearch } from '../utils/editorSearch';
 import { isMac } from '../utils/http';
+import { useTheme } from '../theme';
 
 type CompareMode = 'json' | 'txt';
 const JSON_EXTENSIONS = [json(), editorSearchExtension];
@@ -82,6 +83,7 @@ export function CompareView({
   onConsumeIncomingLeft: () => void;
   onConsumeIncomingRight?: () => void;
 }) {
+  const { theme } = useTheme();
   const leftEditorRef = useRef<ReactCodeMirrorRef | null>(null);
   const rightEditorRef = useRef<ReactCodeMirrorRef | null>(null);
   const [mode, setMode] = useState<CompareMode>('json');
@@ -288,7 +290,7 @@ export function CompareView({
                     value={value}
                     onChange={(next) => { onChange(next); if (diff) setDiff(null); }}
                     extensions={extensions}
-                    theme="dark"
+                    theme={theme}
                     height="100%"
                     className="cm-fill"
                     aria-label={label}

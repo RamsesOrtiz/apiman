@@ -24,6 +24,7 @@ import type { KeyValueRow, ProxyAuthConfig, ProxyResponse } from '../types';
 import { editorSearchExtension, lineWrappingExtension, openEditorSearch } from '../utils/editorSearch';
 import { formatSize, isMac, newRow, readProxyResponse, statusMeta } from '../utils/http';
 import { AuthEditor } from './AuthEditor';
+import { useTheme } from '../theme';
 import { ConfirmModal, ModalFrame } from './Modal';
 import { SoapSidebar, type SoapHistorySummary, type SoapSavedSummary } from './soap/SoapSidebar';
 import { SoapSnapshotsModal } from './soap/SoapSnapshotsModal';
@@ -114,6 +115,7 @@ export function SoapXmlView({
   onCompare: (leftBody: string) => void;
   onDiffSnapshot: (baselineBody: string, currentBody: string) => void;
 }) {
+  const { theme } = useTheme();
   const reqEditorRef = useRef<ReactCodeMirrorRef | null>(null);
   const resEditorRef = useRef<ReactCodeMirrorRef | null>(null);
   const wsdlCloseBtnRef = useRef<HTMLButtonElement>(null);
@@ -715,7 +717,7 @@ export function SoapXmlView({
                   value={body}
                   onChange={setBody}
                   extensions={reqExtensions}
-                  theme="dark"
+                  theme={theme}
                   height="100%"
                   className="cm-fill min-h-[220px] flex-1"
                   aria-label="XML request body"
@@ -790,7 +792,7 @@ export function SoapXmlView({
                   ref={resEditorRef}
                   value={displayedResBody}
                   extensions={resExtensions}
-                  theme="dark"
+                  theme={theme}
                   height="100%"
                   className="cm-fill cm-readonly min-h-[220px] flex-1"
                   aria-label="XML response body"

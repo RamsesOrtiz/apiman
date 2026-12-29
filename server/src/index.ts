@@ -293,15 +293,21 @@ app.post(
   },
 );
 
+function getUserTheme(userId: string): 'dark' | 'light' {
+  const row = db.prepare('SELECT theme FROM users WHERE id = ?').get(userId) as { theme?: string } | undefined;
+  return row?.theme === 'light' ? 'light' : 'dark';
+}
+
 app.get('/api/auth/session', (c) => {
   c.header('Cache-Control', 'no-store');
   const session = resolveActiveSession(readSessionId(c.req.header('cookie')));
   if (session) {
     const features = getUserFeatures(session.userId, session.role);
+    const theme = getUserTheme(session.userId);
     return c.json({
       authenticated: true,
       displayName: session.displayName,
-      user: { id: session.userId, username: session.username, displayName: session.displayName, role: session.role, features },
+      user: { id: session.userId, username: session.username, displayName: session.displayName, role: session.role, features, theme },
     });
   }
   return c.json({ authenticated: false });
@@ -331,12 +337,13 @@ app.post(
     db.prepare('INSERT INTO sessions(id, user_id, expires_at, created_at, last_seen_at) VALUES (?, ?, ?, ?, ?)')
       .run(hashSessionId(sessionId), user.id, createdAtMs + tokenTtlSeconds() * 1000, new Date(createdAtMs).toISOString(), createdAtMs);
     const features = getUserFeatures(user.id, user.role);
+    const theme = getUserTheme(user.id);
     c.header('Set-Cookie', sessionCookie(sessionId, c.req.url));
     c.header('Cache-Control', 'no-store');
     return c.json({
       authenticated: true,
       displayName: user.displayName,
-      user: { id: user.id, username: user.username, displayName: user.displayName, role: user.role, features },
+      user: { id: user.id, username: user.username, displayName: user.displayName, role: user.role, features, theme },
     }, 200);
   },
 );

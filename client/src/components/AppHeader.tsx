@@ -1,4 +1,5 @@
-import { Activity, ChevronDown, Code2, FileText, GitCompareArrows, HeartPulse, KeyRound, LockKeyhole, LogOut, MessageSquare, PanelLeftClose, PanelLeftOpen, Play, Rows3, ShieldCheck, Webhook } from 'lucide-react';
+import { Activity, ChevronDown, Code2, FileText, GitCompareArrows, HeartPulse, KeyRound, LockKeyhole, LogOut, MessageSquare, Moon, PanelLeftClose, PanelLeftOpen, Play, Rows3, ShieldCheck, Sun, Webhook } from 'lucide-react';
+import { useTheme } from '../theme';
 import type { PageView } from '../types';
 import { IconButton } from './ui';
 
@@ -51,6 +52,7 @@ export function AppHeader({
   onOpenChangePassword: () => void;
   onSignOut: () => void;
 }) {
+  const { theme, toggleTheme } = useTheme();
   const initials = displayName.trim().split(/\s+/).slice(0, 2).map((part) => Array.from(part)[0]).join('').toUpperCase();
   const visibleTabs = PAGE_TABS.filter((tab) => allowedViews.includes(tab.id));
   const hasWorkbench = allowedViews.includes('workbench');
@@ -88,7 +90,14 @@ export function AppHeader({
           </nav>
         )}
       </div>
-      <div className="relative shrink-0" onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) onAccountMenuOpenChange(false); }}>
+      <div className="relative flex shrink-0 items-center gap-1" onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) onAccountMenuOpenChange(false); }}>
+        <IconButton
+          label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+          tooltipAlign="right"
+          onClick={toggleTheme}
+        >
+          {theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}
+        </IconButton>
         <button type="button" className="account-button relative" aria-label={`Account menu for ${displayName}${unreadTicketCount > 0 ? `, ${unreadTicketCount} unread ticket notification${unreadTicketCount === 1 ? '' : 's'}` : ''}`} aria-haspopup="menu" aria-expanded={accountMenuOpen} onClick={() => onAccountMenuOpenChange(!accountMenuOpen)}>
           <span className="hidden max-w-[160px] truncate text-sm text-slate-200 md:inline">{displayName}</span>
           <span className="avatar relative" aria-hidden="true">
@@ -119,6 +128,10 @@ export function AppHeader({
                   {unreadTicketCount}
                 </span>
               )}
+            </button>
+            <button type="button" role="menuitem" className="menu-item mt-1 text-slate-200 hover:bg-white/[0.06]" onClick={menuAction(toggleTheme)}>
+              {theme === 'dark' ? <Sun size={16} aria-hidden="true" /> : <Moon size={16} aria-hidden="true" />}
+              {theme === 'dark' ? 'Light mode' : 'Dark mode'}
             </button>
             <button type="button" role="menuitem" className="menu-item mt-1 text-slate-200 hover:bg-white/[0.06]" onClick={menuAction(onOpenChangePassword)}><LockKeyhole size={16} aria-hidden="true" /> Change password</button>
             <button type="button" role="menuitem" className="menu-item mt-1 text-rose-200 hover:bg-rose-400/10" onClick={onSignOut}><LogOut size={16} aria-hidden="true" /> Log out</button>

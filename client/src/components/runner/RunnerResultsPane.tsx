@@ -4,6 +4,7 @@ import { ChevronDown, ChevronRight } from 'lucide-react';
 import type { HttpMethod, ProxyAuthConfig } from '../../types';
 import { editorSearchExtension, isJsonPayload } from '../../utils/editorSearch';
 import { formatSize, methodStyles, prettyBody, statusMeta } from '../../utils/http';
+import { useTheme } from '../../theme';
 
 const JSON_RO_EXT = [json(), editorSearchExtension];
 const TEXT_RO_EXT = [editorSearchExtension];
@@ -91,6 +92,7 @@ export function RunnerResultsPane({
   expandedRows: Set<number>;
   onToggleRow: (index: number) => void;
 }) {
+  const { theme } = useTheme();
   return (
     <section aria-label="Runner results" className="panel flex min-h-0 flex-col overflow-hidden">
       <div className="panel-heading flex h-10 shrink-0 items-center justify-between gap-2 px-3">
@@ -222,7 +224,7 @@ export function RunnerResultsPane({
                             <CodeMirror
                               value={pretty}
                               extensions={isJson ? JSON_RO_EXT : TEXT_RO_EXT}
-                              theme="dark"
+                              theme={theme}
                               height="100%"
                               className="cm-fill cm-readonly"
                               aria-label={`Response body for ${item.name}`}

@@ -40,6 +40,7 @@ import {
   urlWithParams,
 } from './utils/http';
 import { LoginScreen } from './components/LoginScreen';
+import { ThemeProvider, type ThemeMode } from './theme';
 import { ImportCurlModal } from './components/ImportCurlModal';
 import { EnvironmentsDialog } from './components/EnvironmentsDialog';
 import { CollectionsTransferModal } from './components/CollectionsTransferModal';
@@ -119,6 +120,7 @@ function App() {
   const [loginPassword, setLoginPassword] = useState('');
   const [loginError, setLoginError] = useState('');
   const [loginBusy, setLoginBusy] = useState(false);
+  const [theme, setThemeState] = useState<ThemeMode>('dark');
   const [rateLimitedUsername, setRateLimitedUsername] = useState<string | null>(null);
   const [historyRailOpen, setHistoryRailOpen] = useState(true);
   const [sidebarWidth, setSidebarWidth] = useState(280);
@@ -202,12 +204,13 @@ function App() {
         const payload = (await result.json()) as {
           authenticated?: boolean;
           displayName?: string;
-          user?: { id?: string; role?: string; features?: FeatureKey[] };
+          user?: { id?: string; role?: string; features?: FeatureKey[]; theme?: ThemeMode };
         };
         if (active) {
           setAuthenticated(payload.authenticated === true);
           if (payload.authenticated === true && payload.displayName) setDisplayName(payload.displayName);
           if (payload.authenticated === true) {
+            setThemeState(payload.user?.theme === 'light' ? 'light' : 'dark');
             const role = payload.user?.role === 'admin' ? 'admin' : 'user';
             const features: FeatureKey[] = role === 'admin'
               ? [...ALL_FEATURES]
@@ -647,6 +650,23 @@ function App() {
 
   const responseBody = response ? prettyBody(response.body) : '';
 
+  useEffect(() => {
+    document.documentElement.dataset.theme = authenticated ? theme : 'dark';
+  }, [authenticated, theme]);
+
+  function setTheme(next: ThemeMode) {
+    setThemeState(next);
+    void fetch('/api/account/theme', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', 'X-Apiman-Client': 'local-ui' },
+      body: JSON.stringify({ theme: next }),
+    }).catch(() => { /* keep local visual toggle; next session reload reflects server state */ });
+  }
+
+  function toggleTheme() {
+    setTheme(theme === 'dark' ? 'light' : 'dark');
+  }
+
   if (!sessionChecked) {
     return <div className="app-shell grid min-h-dvh place-items-center text-sm text-slate-300">Checking sign-in session…</div>;
   }
@@ -672,6 +692,7 @@ function App() {
   const hasWebToken = allowedViews.includes('webtoken');
 
   return (
+    <ThemeProvider value={{ theme, setTheme, toggleTheme }}>
     <div className="app-shell flex h-dvh flex-col overflow-hidden text-slate-100">
       <AppHeader
         isWide={isWide}
@@ -1065,6 +1086,7 @@ function App() {
         }}
       />
     </div>
+    </ThemeProvider>
   );
 }
 

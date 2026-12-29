@@ -8,6 +8,7 @@ import { isMac } from '../utils/http';
 import { templateVarExtension } from '../utils/templateHighlight';
 import { AuthEditor } from './AuthEditor';
 import { KeyValueEditor, TabList } from './ui';
+import { useTheme } from '../theme';
 
 const BASE_BODY_EXTENSIONS = [json(), templateVarExtension, editorSearchExtension];
 const WRAPPED_BODY_EXTENSIONS = [json(), templateVarExtension, editorSearchExtension, lineWrappingExtension];
@@ -53,6 +54,7 @@ export function RequestEditorPane({
   onBeautify: () => void;
   onClearTab: (tab: RequestTab) => void;
 }) {
+  const { theme } = useTheme();
   const [wrapLines, setWrapLines] = useState(false);
   const bodyExtensions = useMemo(
     () => (wrapLines ? WRAPPED_BODY_EXTENSIONS : BASE_BODY_EXTENSIONS),
@@ -117,7 +119,7 @@ export function RequestEditorPane({
                 value={requestBody}
                 onChange={onBodyChange}
                 extensions={bodyExtensions}
-                theme="dark"
+                theme={theme}
                 height="100%"
                 className="cm-fill"
                 aria-label="Request body"
