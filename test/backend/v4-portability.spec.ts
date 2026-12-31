@@ -18,11 +18,11 @@ test.describe('v4 Duplicate & Portability API', () => {
 
     const createA = await request.post('/api/admin/users', {
       headers: adminHeaders,
-      data: { username: userAName, displayName: 'V4 User A', password, role: 'user' },
+      data: { username: userAName, email: userAName + '@example.com', displayName: 'V4 User A', password, role: 'user' },
     });
     const createB = await request.post('/api/admin/users', {
       headers: adminHeaders,
-      data: { username: userBName, displayName: 'V4 User B', password, role: 'user' },
+      data: { username: userBName, email: userBName + '@example.com', displayName: 'V4 User B', password, role: 'user' },
     });
     expect(createA.status()).toBe(201);
     expect(createB.status()).toBe(201);

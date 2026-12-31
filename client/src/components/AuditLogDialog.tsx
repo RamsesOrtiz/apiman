@@ -26,6 +26,7 @@ const AUDIT_ACTIONS = [
   'user.created',
   'user.updated',
   'user.features_updated',
+  'features.order_updated',
   'user.deleted',
   'user.password_reset',
   'user.password_changed',

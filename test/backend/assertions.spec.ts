@@ -19,11 +19,11 @@ test.describe('Declarative Assertions API (v8 Wave 2)', () => {
 
     const createA = await request.post('/api/admin/users', {
       headers: adminHeaders,
-      data: { username: userAName, displayName: 'Assert A', password, role: 'user' },
+      data: { username: userAName, email: userAName + '@example.com', displayName: 'Assert A', password, role: 'user' },
     });
     const createB = await request.post('/api/admin/users', {
       headers: adminHeaders,
-      data: { username: userBName, displayName: 'Assert B', password, role: 'user' },
+      data: { username: userBName, email: userBName + '@example.com', displayName: 'Assert B', password, role: 'user' },
     });
     expect(createA.status()).toBe(201);
     expect(createB.status()).toBe(201);

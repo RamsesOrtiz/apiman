@@ -35,7 +35,7 @@ test.describe('Audit Log Viewer API', () => {
     const regularPassword = 'audit-user-password-123';
     const created = await request.post('/api/admin/users', {
       headers: adminHeaders,
-      data: { username: regularUsername, displayName: 'Audit Regular', password: regularPassword, role: 'user' },
+      data: { username: regularUsername, email: regularUsername + '@example.com', displayName: 'Audit Regular', password: regularPassword, role: 'user' },
     });
     expect(created.status()).toBe(201);
     const regularUserId = (await created.json()).id as string;

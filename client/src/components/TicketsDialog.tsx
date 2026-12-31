@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
-import { MessageSquare, Plus, RefreshCw, Send, Trash2, X } from 'lucide-react';
+import { KeyRound, MessageSquare, Plus, RefreshCw, Send, Trash2, UserCheck, X } from 'lucide-react';
 import { ConfirmModal, ModalFrame } from './Modal';
+import { PasswordGeneratorModal } from './PasswordGeneratorModal';
 import { TicketCreateForm } from './tickets/TicketCreateForm';
 import { TicketListPane } from './tickets/TicketListPane';
 import {
@@ -8,6 +9,7 @@ import {
   MAX_MESSAGE_LEN,
   MAX_STATUS_MESSAGE_LEN,
   STATUS_META,
+  SYSTEM_TYPE_META,
   formatTicketDateTime as formatDateTime,
   type TicketMessage,
   type TicketStatus,
@@ -45,6 +47,10 @@ export function TicketsDialog({
   const [replyMessage, setReplyMessage] = useState('');
   const [adminStatus, setAdminStatus] = useState<Exclude<TicketStatus, 'deleted'>>('resolved');
   const [adminStatusMessage, setAdminStatusMessage] = useState('');
+  const [actionPassword, setActionPassword] = useState('');
+  const [actionRole, setActionRole] = useState<'user' | 'admin'>('user');
+  const [generatorOpen, setGeneratorOpen] = useState(false);
+  const [actionSuccess, setActionSuccess] = useState('');
   const [busy, setBusy] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
 
@@ -74,11 +80,14 @@ export function TicketsDialog({
   }, []);
 
   const openTicket = useCallback(
-    async (id: string) => {
+    async (id: string, preserveStatus = false) => {
       setMode('detail');
       setSelectedId(id);
       setDetailLoading(true);
       setError('');
+      if (!preserveStatus) setActionSuccess('');
+      setActionPassword('');
+      setActionRole('user');
       setReplyMessage('');
       try {
         const res = await fetch(`/api/tickets/${encodeURIComponent(id)}`, {
@@ -221,6 +230,56 @@ export function TicketsDialog({
     }
   }
 
+  async function approveRegistration() {
+    if (!selectedTicket || !actionPassword || busy) return;
+    setBusy(true);
+    setError('');
+    setActionSuccess('');
+    try {
+      const res = await fetch(`/api/tickets/${encodeURIComponent(selectedTicket.id)}/approve-registration`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...UI_HEADERS },
+        body: JSON.stringify({ password: actionPassword, role: actionRole }),
+      });
+      const payload = (await res.json().catch(() => ({}))) as { username?: string; error?: string };
+      if (!res.ok) throw new Error(payload.error ?? 'Could not approve registration.');
+      setActionPassword('');
+      setActionSuccess(`User ${payload.username ?? ''} created and ticket resolved.`);
+      await openTicket(selectedTicket.id, true);
+      await loadList(statusFilter);
+      onUnreadChanged();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not approve registration.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function fulfillPasswordReset() {
+    if (!selectedTicket || !actionPassword || busy) return;
+    setBusy(true);
+    setError('');
+    setActionSuccess('');
+    try {
+      const res = await fetch(`/api/tickets/${encodeURIComponent(selectedTicket.id)}/reset-password`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...UI_HEADERS },
+        body: JSON.stringify({ password: actionPassword }),
+      });
+      const payload = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) throw new Error(payload.error ?? 'Could not reset password.');
+      setActionPassword('');
+      setActionSuccess('Password reset completed and active sessions revoked.');
+      await openTicket(selectedTicket.id, true);
+      await loadList(statusFilter);
+      onUnreadChanged();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not reset password.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const isClosed = selectedTicket ? CLOSED_STATUSES.has(selectedTicket.status) : false;
   const isDeleted = selectedTicket?.status === 'deleted';
   const atLimit = selectedTicket ? selectedTicket.messageCount >= selectedTicket.maxMessages : false;
@@ -305,14 +364,40 @@ export function TicketsDialog({
                     <div className="min-w-0">
                       <h3 className="break-words text-sm font-semibold text-slate-100">{selectedTicket.title}</h3>
                       <p className="mt-0.5 text-[11px] text-slate-400">
-                        {isAdmin && `By ${selectedTicket.ownerDisplayName ?? selectedTicket.ownerUsername ?? 'User'} · `}
+                        {isAdmin && `By ${selectedTicket.ownerDisplayName ?? selectedTicket.ownerUsername ?? 'System'} · `}
                         {selectedTicket.messageCount} / {selectedTicket.maxMessages} messages · Updated {formatDateTime(selectedTicket.updatedAt)}
                       </p>
                     </div>
-                    <span className={`shrink-0 rounded px-2 py-0.5 text-[11px] font-medium ring-1 ${STATUS_META[selectedTicket.status].className}`}>
-                      {STATUS_META[selectedTicket.status].label}
-                    </span>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      {isAdmin && selectedTicket.ticketType && selectedTicket.ticketType !== 'support' && (
+                        <span className={`rounded px-2 py-0.5 text-[10px] font-semibold ring-1 ${SYSTEM_TYPE_META[selectedTicket.ticketType].className}`}>
+                          {SYSTEM_TYPE_META[selectedTicket.ticketType].label}
+                        </span>
+                      )}
+                      <span className={`rounded px-2 py-0.5 text-[11px] font-medium ring-1 ${STATUS_META[selectedTicket.status].className}`}>
+                        {STATUS_META[selectedTicket.status].label}
+                      </span>
+                    </div>
                   </div>
+
+                  {isAdmin && selectedTicket.ticketType && selectedTicket.ticketType !== 'support' && selectedTicket.metadata && (
+                    <div className="grid grid-cols-2 gap-x-4 gap-y-1 rounded-lg border border-white/10 bg-[var(--surface-inset)] px-3 py-2 text-[11px] text-slate-300">
+                      <span><strong className="text-slate-400">Username:</strong> {selectedTicket.metadata.username ?? '—'}</span>
+                      {selectedTicket.metadata.displayName && (
+                        <span><strong className="text-slate-400">Display name:</strong> {selectedTicket.metadata.displayName}</span>
+                      )}
+                      <span><strong className="text-slate-400">Email:</strong> {selectedTicket.metadata.email ?? '—'}</span>
+                      {selectedTicket.ticketType === 'registration' && (
+                        <span><strong className="text-slate-400">Phone:</strong> {selectedTicket.metadata.phone || 'Not provided'}</span>
+                      )}
+                    </div>
+                  )}
+
+                  {actionSuccess && (
+                    <p role="status" className="rounded-lg border border-emerald-400/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-100">
+                      {actionSuccess}
+                    </p>
+                  )}
 
                   {selectedTicket.statusMessage && (
                     <div
@@ -339,13 +424,16 @@ export function TicketsDialog({
                 <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto pr-1">
                   {messages.map((msg) => {
                     const isAdminMsg = msg.authorRole === 'admin';
+                    const isSystemMsg = msg.authorRole === 'system';
                     return (
                       <article
                         key={msg.id}
                         className={`rounded-lg border p-3 text-xs ${
-                          isAdminMsg
-                            ? 'border-sky-400/25 bg-sky-500/10'
-                            : 'border-white/10 bg-[var(--surface-inset)]'
+                          isSystemMsg
+                            ? 'border-violet-400/30 bg-violet-500/10'
+                            : isAdminMsg
+                              ? 'border-sky-400/25 bg-sky-500/10'
+                              : 'border-white/10 bg-[var(--surface-inset)]'
                         }`}
                       >
                         <header className="mb-1 flex flex-wrap items-center justify-between gap-2">
@@ -353,10 +441,14 @@ export function TicketsDialog({
                             {msg.authorDisplayName}
                             <span
                               className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
-                                isAdminMsg ? 'bg-sky-500/20 text-sky-200' : 'bg-slate-600/40 text-slate-300'
+                                isSystemMsg
+                                  ? 'bg-violet-500/20 text-violet-200'
+                                  : isAdminMsg
+                                    ? 'bg-sky-500/20 text-sky-200'
+                                    : 'bg-slate-600/40 text-slate-300'
                               }`}
                             >
-                              {isAdminMsg ? 'Admin' : 'User'}
+                              {isSystemMsg ? 'System' : isAdminMsg ? 'Admin' : 'User'}
                             </span>
                           </span>
                           <span className="text-[11px] text-slate-400">{formatDateTime(msg.createdAt)}</span>
@@ -366,6 +458,76 @@ export function TicketsDialog({
                     );
                   })}
                 </div>
+
+                {/* Admin system-ticket action panel */}
+                {isAdmin && !isClosed && !isDeleted && selectedTicket.ticketType === 'registration' && (
+                  <div className="shrink-0 space-y-2 rounded-lg border border-violet-400/30 bg-violet-500/10 p-3 text-xs">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <select
+                        aria-label="New user role"
+                        value={actionRole}
+                        onChange={(e) => setActionRole(e.target.value as 'user' | 'admin')}
+                        className="form-input !h-8 w-auto !py-0 text-xs"
+                      >
+                        <option value="user">User</option>
+                        <option value="admin">Admin</option>
+                      </select>
+                      <input
+                        type="password"
+                        aria-label="Password for new user"
+                        value={actionPassword}
+                        onChange={(e) => setActionPassword(e.target.value)}
+                        placeholder="Assign password (min 8 chars)"
+                        className="form-input !h-8 min-w-[160px] flex-1 px-2.5 text-xs"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setGeneratorOpen(true)}
+                        className="secondary-button !min-h-[32px] !px-2.5 text-xs"
+                      >
+                        <KeyRound size={13} aria-hidden="true" /> Generate password
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy || actionPassword.length < 8}
+                        onClick={() => void approveRegistration()}
+                        className="send-button inline-flex min-h-[32px] items-center gap-1 rounded-lg px-3 text-xs font-semibold text-white disabled:opacity-45"
+                      >
+                        <UserCheck size={13} aria-hidden="true" /> Approve &amp; Create User
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {isAdmin && !isClosed && !isDeleted && selectedTicket.ticketType === 'password_reset' && (
+                  <div className="shrink-0 space-y-2 rounded-lg border border-amber-400/30 bg-amber-500/10 p-3 text-xs">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        type="password"
+                        aria-label="New password for user"
+                        value={actionPassword}
+                        onChange={(e) => setActionPassword(e.target.value)}
+                        placeholder="New password (min 8 chars)"
+                        className="form-input !h-8 min-w-[160px] flex-1 px-2.5 text-xs"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setGeneratorOpen(true)}
+                        className="secondary-button !min-h-[32px] !px-2.5 text-xs"
+                      >
+                        <KeyRound size={13} aria-hidden="true" /> Generate password
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy || actionPassword.length < 8}
+                        onClick={() => void fulfillPasswordReset()}
+                        className="send-button inline-flex min-h-[32px] items-center gap-1 rounded-lg px-3 text-xs font-semibold text-white disabled:opacity-45"
+                      >
+                        <KeyRound size={13} aria-hidden="true" /> Reset Password
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 {/* Admin controls */}
                 {isAdmin && !isDeleted && (
@@ -466,6 +628,16 @@ export function TicketsDialog({
         onCancel={() => { if (!busy) setDeleteOpen(false); }}
         onConfirm={() => void softDeleteTicket()}
       />
+
+      {generatorOpen && (
+        <PasswordGeneratorModal
+          onUsePassword={(generated) => {
+            setActionPassword(generated);
+            setGeneratorOpen(false);
+          }}
+          onClose={() => setGeneratorOpen(false)}
+        />
+      )}
     </>
   );
 }

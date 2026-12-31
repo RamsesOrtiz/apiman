@@ -22,6 +22,7 @@ export interface FeatureDescriptor {
   label: string;
   description: string;
   defaultEnabled: boolean;
+  globallyEnabled?: boolean;
   enforcement: 'server+ui' | 'ui';
 }
 
@@ -110,8 +111,11 @@ export interface AdminUser {
   id: string;
   username: string;
   displayName: string;
+  email?: string | null;
+  phone?: string | null;
   role: 'admin' | 'user';
   isActive: number;
+  isSystem?: number;
   features?: FeatureKey[];
 }
 

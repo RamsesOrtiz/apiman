@@ -33,7 +33,7 @@ export class ApiHelper {
 
     const created = await this.page.request.post('/api/admin/users', {
       headers: this.headers,
-      data: { username: options.username, displayName, password, role: options.role ?? 'user' },
+      data: { username: options.username, email: options.username + '@example.com', displayName, password, role: options.role ?? 'user' },
     });
     expect(created.status()).toBe(201);
     const user = (await created.json()) as { id: string };

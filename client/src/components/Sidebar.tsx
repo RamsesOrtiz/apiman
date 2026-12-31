@@ -13,7 +13,8 @@ import {
   X,
 } from 'lucide-react';
 import type { HistoryItem, RailTab, SavedCollection, SavedSummary } from '../types';
-import { methodStyles, splitUrl, statusMeta } from '../utils/http';
+import { methodStyles, splitUrl } from '../utils/http';
+import { HistoryItemRow, RailSearchBox } from './rail/RailPrimitives';
 import { IconButton } from './ui';
 
 export function RailTabs({ active, onChange }: { active: RailTab; onChange: (tab: RailTab) => void }) {
@@ -60,7 +61,7 @@ export function SavedPanel({
   onRenameCollection: (id: string) => void;
   onDeleteCollection: (id: string) => void;
   onAddCollection: () => void;
-  onTransfer: () => void;
+  onTransfer?: () => void;
   onClose?: () => void;
 }) {
   const [dragState, setDragState] = useState<{ kind: 'collection' | 'request'; id: string; collectionId: string | null } | null>(null);
@@ -130,7 +131,7 @@ export function SavedPanel({
       <div className="flex h-12 shrink-0 items-center justify-between gap-2 pl-4 pr-2">
         <h2 className="text-sm font-semibold text-slate-200">Saved {requests.length > 0 && <span className="font-normal text-slate-400">({requests.length})</span>}</h2>
         <div className="flex items-center gap-1">
-          <IconButton label="Export or import collections" onClick={onTransfer}><Download size={16} /></IconButton>
+          {onTransfer && <IconButton label="Export or import collections" onClick={onTransfer}><Download size={16} /></IconButton>}
           <IconButton label="Add collection" onClick={onAddCollection}><Plus size={16} /></IconButton>
           {onClose && <IconButton label="Close request sidebar" onClick={onClose}><X size={16} /></IconButton>}
         </div>
@@ -336,50 +337,30 @@ export function HistoryPanel({
         </div>
       </div>
       <p className="shrink-0 px-4 pb-2 text-[11px] leading-4 text-slate-400">History is saved on this computer (last 100 requests).</p>
-      <div className="shrink-0 px-3 pb-2">
-        <label className="search-box flex items-center gap-2 rounded-md px-2.5">
-          <Search size={16} className="shrink-0 text-slate-400" aria-hidden="true" />
-          <span className="sr-only">Filter history</span>
-          <input
-            type="search"
-            value={query}
-            autoFocus={autoFocus}
-            onChange={(event) => onQueryChange(event.target.value)}
-            placeholder="Filter history"
-            className="h-9 w-full bg-transparent text-sm text-slate-100 outline-none placeholder:text-slate-500"
-          />
-        </label>
-      </div>
+      <RailSearchBox
+        label="Filter history"
+        placeholder="Filter history"
+        value={query}
+        onChange={onQueryChange}
+        autoFocus={autoFocus}
+      />
       <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
         {items.length ? (
           <ul className="space-y-0.5">
             {items.map((item) => {
-              const { host, path } = splitUrl(item.url);
-              const selected = item.id === selectedId;
-              const meta = statusMeta(item.status);
+              const { path } = splitUrl(item.url);
               return (
-                <li key={item.id} className="group relative">
-                  <button
-                    type="button"
-                    onClick={() => onSelect(item)}
-                    aria-current={selected ? 'true' : undefined}
-                    className={`history-item flex w-full items-start gap-2 rounded-lg px-2.5 py-2 text-left ${selected ? 'history-selected' : ''}`}
-                  >
-                    <span className={`mt-0.5 w-[52px] shrink-0 rounded px-1 py-0.5 text-center text-[11px] font-bold ring-1 ${methodStyles[item.method]}`}>{item.method}</span>
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate font-mono text-[13px] text-slate-100" title={item.url}>{path}</span>
-                      <span className="mt-0.5 flex items-center gap-1.5 text-xs text-slate-400">
-                        <span className="min-w-0 truncate">{host}</span>
-                        <span aria-hidden="true">·</span>
-                        <span className={`shrink-0 rounded px-1 ring-1 ${meta.className}`}>{item.status}</span>
-                        <span className="shrink-0">{item.timeMs} ms</span>
-                      </span>
-                    </span>
-                  </button>
-                  <button type="button" onClick={() => onDelete(item.id)} aria-label={`Delete ${item.method} ${path} from history`} className="absolute right-2 top-2 hidden rounded p-1 text-slate-400 hover:bg-rose-400/10 hover:text-rose-200 focus-visible:block group-hover:block">
-                    <Trash2 size={14} aria-hidden="true" />
-                  </button>
-                </li>
+                <HistoryItemRow
+                  key={item.id}
+                  method={item.method}
+                  url={item.url}
+                  status={item.status}
+                  timeMs={item.timeMs}
+                  selected={item.id === selectedId}
+                  deleteLabel={`Delete ${item.method} ${path} from history`}
+                  onSelect={() => onSelect(item)}
+                  onDelete={() => onDelete(item.id)}
+                />
               );
             })}
           </ul>

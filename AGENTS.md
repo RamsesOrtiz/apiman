@@ -11,7 +11,7 @@
 - **Keep the handoff actionable:** The progress file should remain a short index and current snapshot, linking to detailed plans rather than duplicating them. Add dated entries to its progress log so a future session can see what changed and why.
 - **Clean up the progress file after every update:** Follow the `clean-progress` skill (`.agents/skills/clean-progress/SKILL.md`) after adding a new log entry: rewrite **Current snapshot**, **Resume here**, and **Known issues and notes** to current state; keep log entries to 1–2 lines; merge consecutive entries on the same topic; avoid repeating `AGENTS.md` or linked plans; preserve verification results, unverified work, and active decisions (condense, never delete); and verify plan links and status match.
 
-- **Plan location:** Keep managed project plans and handoff context in `plans/`. Start with [`plans/v1-mvp-status-and-roadmap.md`](plans/v1-mvp-status-and-roadmap.md) for MVP scope and outstanding work. For persistence, auth, history, saved requests, and user management, [`plans/sqlite-persistence-plan.md`](plans/sqlite-persistence-plan.md) is the implementation guide.
+- **Plan location:** Keep managed project plans and handoff context in `plans/`. Use [`plans/PROGRESS.md`](plans/PROGRESS.md) as the current handoff index and [`plans/v10-mvp-plan.md`](plans/v10-mvp-plan.md) as the latest release summary. Read [`db/config/README.md`](db/config/README.md) and the numbered migrations for the current schema; the former v1 roadmap and SQLite implementation-plan files are no longer present.
 
 ## v1 Scope (decided 2026-12-21)
 

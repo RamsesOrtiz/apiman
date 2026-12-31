@@ -19,7 +19,7 @@ test.describe('RBAC & Ownership API', () => {
     expect((await request.delete(`/api/admin/users/${adminId}`, { headers: adminHeaders })).status()).toBe(409);
 
     const username = `apiuser${Date.now()}`;
-    const created = await request.post('/api/admin/users', { headers: adminHeaders, data: { username, displayName: 'API User', password: 'user-password-123', role: 'user' } });
+    const created = await request.post('/api/admin/users', { headers: adminHeaders, data: { username, email: `${username}@example.com`, displayName: 'API User', password: 'user-password-123', role: 'user' } });
     expect(created.status()).toBe(201);
     const userId = (await created.json()).id as string;
 
@@ -68,7 +68,7 @@ test.describe('RBAC & Ownership API', () => {
     const createdAdmin = await request.post('/api/admin/users', {
       headers: primaryAdminHeaders,
       data: {
-        username: secondaryAdminUsername,
+        username: secondaryAdminUsername, email: secondaryAdminUsername + '@example.com',
         displayName: 'Secondary Admin',
         password: secondaryAdminPassword,
         role: 'admin',
@@ -80,7 +80,7 @@ test.describe('RBAC & Ownership API', () => {
     const createdUser = await request.post('/api/admin/users', {
       headers: primaryAdminHeaders,
       data: {
-        username: regularUsername,
+        username: regularUsername, email: regularUsername + '@example.com',
         displayName: 'Regular User',
         password: regularPassword,
         role: 'user',

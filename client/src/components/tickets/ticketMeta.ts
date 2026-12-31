@@ -1,16 +1,28 @@
 export type TicketStatus = 'open' | 'answered' | 'resolved' | 'closed_unsolved' | 'closed' | 'deleted';
+export type TicketType = 'support' | 'registration' | 'password_reset';
+export type TicketActorRole = 'user' | 'admin' | 'system';
+
+export interface TicketMetadata {
+  username?: string;
+  displayName?: string;
+  email?: string;
+  phone?: string | null;
+  userId?: string | null;
+}
 
 export interface TicketSummary {
   id: string;
-  ownerUserId: string;
+  ownerUserId: string | null;
   ownerUsername: string | null;
   ownerDisplayName: string | null;
+  ticketType?: TicketType;
+  metadata?: TicketMetadata | null;
   title: string;
   status: TicketStatus;
   statusMessage: string | null;
   messageCount: number;
   maxMessages: number;
-  lastActorRole: 'user' | 'admin';
+  lastActorRole: TicketActorRole;
   closedAt: string | null;
   closedByDisplayName: string | null;
   deletedAt: string | null;
@@ -24,11 +36,16 @@ export interface TicketMessage {
   id: string;
   ticketId: string;
   authorUserId: string | null;
-  authorRole: 'admin' | 'user';
+  authorRole: TicketActorRole;
   authorDisplayName: string;
   body: string;
   createdAt: string;
 }
+
+export const SYSTEM_TYPE_META: Record<Exclude<TicketType, 'support'>, { label: string; className: string }> = {
+  registration: { label: 'SYSTEM · Registration', className: 'bg-violet-500/15 text-violet-200 ring-violet-400/35' },
+  password_reset: { label: 'SYSTEM · Password Reset', className: 'bg-amber-500/15 text-amber-200 ring-amber-400/35' },
+};
 
 export const MAX_TITLE_LEN = 120;
 export const MAX_MESSAGE_LEN = 4000;

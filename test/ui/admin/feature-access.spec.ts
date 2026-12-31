@@ -72,3 +72,41 @@ test('should-manage-feature-access-and-gate-tabs-for-restricted-users', async ({
     await api.deleteUser(created.id);
   }
 });
+
+test('should-reorder-feature-tabs-in-feature-manager-and-persist-across-reload', async ({
+  page,
+  loginPage,
+  workerAdmin,
+}) => {
+  await loginPage.goto();
+  await loginPage.signInAs(workerAdmin.username, workerAdmin.password);
+
+  await loginPage.openAccountMenu();
+  await page.getByRole('menuitem', { name: 'Feature Access' }).click();
+  await page.getByRole('button', { name: 'Feature Manager' }).click();
+  const mgrDialog = page.getByRole('dialog', { name: 'Feature Manager' });
+  await expect(mgrDialog).toBeVisible();
+  await mgrDialog.getByRole('button', { name: 'Move Runner up' }).click();
+  await mgrDialog.getByRole('checkbox', { name: 'Enable Docs for user profiles' }).click();
+  await expect(mgrDialog.getByText('Off for users')).toBeVisible();
+  await mgrDialog.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(mgrDialog.getByRole('status')).toContainText('Feature settings saved.');
+  await mgrDialog.getByRole('button', { name: 'Close feature manager' }).click();
+  await expect(page.getByText('Off globally')).toBeVisible();
+  await page.getByRole('button', { name: 'Close feature access' }).click();
+
+  await page.reload();
+  const firstTab = page.getByRole('navigation', { name: 'Workspace view' }).getByRole('button').first();
+  await expect(firstTab).toHaveText(/Runner/);
+
+  // Restore default order & re-enable Docs for user profiles.
+  await loginPage.openAccountMenu();
+  await page.getByRole('menuitem', { name: 'Feature Access' }).click();
+  await page.getByRole('button', { name: 'Feature Manager' }).click();
+  await mgrDialog.getByRole('button', { name: 'Move Runner down' }).click();
+  await mgrDialog.getByRole('checkbox', { name: 'Enable Docs for user profiles' }).click();
+  await mgrDialog.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(mgrDialog.getByRole('status')).toContainText('Feature settings saved.');
+  await mgrDialog.getByRole('button', { name: 'Close feature manager' }).click();
+  await page.getByRole('button', { name: 'Close feature access' }).click();
+});

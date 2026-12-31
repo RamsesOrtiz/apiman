@@ -21,6 +21,7 @@ export function AppHeader({
   onToggleHistory,
   pageView,
   allowedViews,
+  featureOrder,
   onPageViewChange,
   displayName,
   isAdmin,
@@ -39,6 +40,7 @@ export function AppHeader({
   onToggleHistory: () => void;
   pageView: PageView;
   allowedViews: PageView[];
+  featureOrder?: PageView[];
   onPageViewChange: (view: PageView) => void;
   displayName: string;
   isAdmin: boolean;
@@ -54,7 +56,12 @@ export function AppHeader({
 }) {
   const { theme, toggleTheme } = useTheme();
   const initials = displayName.trim().split(/\s+/).slice(0, 2).map((part) => Array.from(part)[0]).join('').toUpperCase();
-  const visibleTabs = PAGE_TABS.filter((tab) => allowedViews.includes(tab.id));
+  const visibleTabs = (() => {
+    const filtered = PAGE_TABS.filter((tab) => allowedViews.includes(tab.id));
+    if (!featureOrder || featureOrder.length === 0) return filtered;
+    const rank = new Map(featureOrder.map((key, idx) => [key, idx]));
+    return [...filtered].sort((a, b) => (rank.get(a.id) ?? 999) - (rank.get(b.id) ?? 999));
+  })();
   const hasWorkbench = allowedViews.includes('workbench');
 
   function menuAction(action: () => void) {
@@ -64,8 +71,8 @@ export function AppHeader({
   return (
     <header className="topbar flex shrink-0 items-center justify-between gap-2 px-3 sm:gap-3 sm:px-4 print:hidden">
       <div className="flex min-w-0 items-center gap-2">
-        {hasWorkbench && (
-          <IconButton label={historyVisible ? 'Hide request sidebar' : 'Show request sidebar'} tooltipAlign="left" aria-expanded={historyVisible} aria-controls={isWide ? 'history-rail' : 'history-drawer'} onClick={onToggleHistory}>
+        {hasWorkbench && !isWide && (
+          <IconButton label={historyVisible ? 'Hide request sidebar' : 'Show request sidebar'} tooltipAlign="left" aria-expanded={historyVisible} aria-controls="history-drawer" onClick={onToggleHistory}>
             {historyVisible ? <PanelLeftClose size={18} /> : <PanelLeftOpen size={18} />}
           </IconButton>
         )}

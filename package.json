@@ -14,7 +14,7 @@
     "pretest:ui": "node test/ui/clean-db.mjs",
     "test:ui": "node test/run-playwright.mjs ui",
     "posttest:ui": "node test/ui/clean-db.mjs",
-    "test:all": "npm run test:api && npm run test:ui",
+    "test:all": "npm run test:unit && npm run test:api && npm run test:ui",
     "security:precommit": "node scripts/check-staged-sensitive-files.mjs",
     "gemini": "gemini"
   },

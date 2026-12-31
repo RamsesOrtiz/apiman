@@ -4,15 +4,18 @@ The entry point for resuming work. Keep it short: a current snapshot, links to t
 
 ## Current snapshot
 
-- **Last reviewed:** 2026-12-29
-- **Current phase:** **Dark / Light Mode complete on `feat/theme-toggle`** (SQLite schema v17, migration `017_user_theme.sql`). Ready for owner `typecheck`/`build`, commit, push, and PR → `main`.
-- **Open checks:** Owner to run `npm run typecheck` and `npm run build` locally.
+- **Last reviewed:** 2026-12-31
+- **Current phase:** v10 implementation and post-change review are complete; see [final-security-and-quality-audit.md](final-security-and-quality-audit.md).
+- **Review state:** Unit 31/31 (0 warnings), API 48/48, UI 52/52, `security:precommit`, and owner `npm run typecheck` + `npm run build` passed. `409` duplicate/not-found responses on `register-request` & `forgot-password` remain by owner decision as an accepted P2 risk.
+- **Open checks:** None — `v10-mvp` committed, pushed, and ready for PR.
 
 ## Plans
 
 | Plan | Use |
 |---|---|
-| [Dark / Light Mode plan](theme-toggle-plan.md) | **Completed** — `feat/theme-toggle`, `users.theme` (`017`), `ThemeContext`, 9 CodeMirror editors, scoped light CSS overrides. |
+| [v10 MVP plan](v10-mvp-plan.md) | **Completed** — Locked sidebar, SOAP rail parity (`018`), **Feature Manager** (`019`–`020`), user contact/edit & hidden `is_system` (`021`), Password Generator, **Register / Forgot Password** System tickets (`022`). |
+| [Final security & quality audit](final-security-and-quality-audit.md) | **Complete** — Post-change static review and passing unit/API/UI suites; one accepted registration disclosure risk. |
+| [Dark / Light Mode plan](theme-toggle-plan.md) | **Completed** — `feat/theme-toggle`, `users.theme` (`017`), `ThemeContext`, 9 CodeMirror editors, scoped light CSS overrides (merged PR #12 `8a3dba9`). |
 | [v9 MVP plan](v9-mvp-plan.md) | **Completed** — Feature Access dropdown, SOAP workspace (`015`), expandable Monitor graph, **`Docs`** (`016`), Compare wrap, `React.lazy` code-splitting (merged PR #11 `6774a01`). |
 | [v8 MVP plan](v8-mvp-plan.md) | **Closed** — Assertions (`011`), Snapshots (`012`), Monitors (`013`), **`SOAP / XML` + WSDL** (`014`), merged via PR #10. |
 | [v7 MVP plan](v7-mvp-plan.md) | **Completed** — Runner iterations/delay, **Load Test** (default enabled, NDJSON live + empty SVG chart, `/api/mock/*` blocked, migration `009`), **Support Tickets** (soft delete, 10-msg auto-close, always-on, migration `010`). |
@@ -27,11 +30,13 @@ The entry point for resuming work. Keep it short: a current snapshot, links to t
 
 ## Resume here
 
-1. Run `npm run typecheck` and `npm run build` locally, then commit/push `feat/theme-toggle` and open PR → `main`.
+1. Run `npm run typecheck` and `npm run build` locally before the v10 PR.
 
 ## Known issues and notes
 
 - **Test runners:** Use `npm run test:api`, `npm run test:ui`, or `npm run test:all`; Playwright separates reports/artifacts under `test-results/{api,ui}` and cleans temporary DBs automatically.
+- **Accepted security decision:** Registration and forgot-password requests retain differentiated duplicate/account-state `409` responses; see [final-security-and-quality-audit.md](final-security-and-quality-audit.md).
+- **Unit runner warning:** Node warns that test files are reparsed as ESM because the root package has no module type. Tests pass; this is a performance/configuration polish item.
 - **SQLite users:** `local-data/` is absent; `users.json` remains supported only for optional first-run migration.
 
 ## Progress log
@@ -52,4 +57,5 @@ The entry point for resuming work. Keep it short: a current snapshot, links to t
 | 2026-12-26 | Closed v6 (PR #8 `c57f329`; owner confirmed `typecheck`/`build` passed). Created & pushed `v7-mvp`, finalized [v7-mvp-plan.md](v7-mvp-plan.md) with owner decisions (Load Test default-enabled + future-feature convention, NDJSON empty/live SVG graph, `/api/mock/` blocked in Load Test, `APIMAN_TICKETS_MAX_OPEN_PER_USER=5`, soft delete, tickets independent of `workbench`), and created wave plans `v7-wave-{1..4}-*.md`. |
 | 2026-12-26 | Completed v7 Wave 1 ([v7-wave-1-runner-plan.md](v7-wave-1-runner-plan.md)): Runner `iterations` (`1–50` via `APIMAN_RUNNER_MAX_ITERATIONS`), `AbortSignal`-aware post-response `delayMs`, `totalExecutions` cap, `totalElapsedMs` display & export, `.env.example` vars, extracted `RequestQueueSelector.tsx`, `Iter #` pills, updated `ARCHITECTURE.md` & tests. Verified `test/backend/runner.spec.ts`: `1 passed`, `test/ui/runner/runner-view.spec.ts`: `1 passed`, `security:precommit`: passed. |
 | 2026-12-27 | Completed **v8 MVP** Waves 1–6 (consolidated [v8-mvp-plan.md](v8-mvp-plan.md), removed `v8-wave-{1..6}-*.md`): **Test in Workbench** guard; `execution-shared.ts`, `ALL_FEATURES`, view splits, `node:test` + `unit-test-gate`; **Assertions** (`011`, zero-`eval`, collapsible Workbench `X/Y assert`); **Snapshots** (`012`, redacted baselines, `38fr/62fr` layout); **Monitors** (`013`, session-gated, edit + `/api/mock/*` block, 10s polling); **`SOAP / XML` & WSDL** (`014`, `@codemirror/lang-xml`, XXE-safe `wsdl.ts`, `initialFocusRef` fix); updated `README.md` & `ARCHITECTURE.md`. Verified `test:unit`: `18 passed`, `test:api -- --workers=3`: `42 passed`, `test:ui -- --workers=3`: `48 passed`, `security:precommit`: passed, `build`: `4.61s`. |
-| 2026-12-29 | Implemented **Dark / Light Mode** on `feat/theme-toggle` (migration `017_user_theme.sql`, `PATCH /api/account/theme`, `user.theme` in `/api/auth/session`, `client/src/theme.tsx`, topbar Sun/Moon + Account menu toggle, dark-locked login screen, 9 CodeMirror editors switched via `useTheme()`, scoped `[data-theme="light"]` CSS overrides). Verified `theme.spec.ts`: `1 passed`, `theme-toggle.spec.ts`: `1 passed`, `security:precommit`: passed. |
+| 2026-12-30 | v10 Waves 1–6 (`018`–`022`, schema **v22**) recorded complete; prior verification: unit 24, API 47/47, UI 52/52, precommit passed. |
+| 2026-12-31 | Added authenticated default body limits and `413` regression coverage, included unit tests in `test:all`, expanded unit security/URL coverage, refreshed architecture/test docs, and corrected obsolete `AGENTS.md` plan links. Retained owner-approved registration `409` responses as an accepted risk. Verified unit 31/31, API 48/48, UI 52/52, and staged-file safety; final audit recorded in [final-security-and-quality-audit.md](final-security-and-quality-audit.md). |

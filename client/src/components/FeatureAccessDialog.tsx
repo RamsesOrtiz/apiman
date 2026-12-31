@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
-import { LockKeyhole, Search, ShieldCheck, X } from 'lucide-react';
+import { ListOrdered, LockKeyhole, Search, ShieldCheck, X } from 'lucide-react';
 import type { AdminUser, FeatureDescriptor, FeatureKey } from '../types';
+import { FeatureManagerDialog } from './FeatureManagerDialog';
 import { ModalFrame } from './Modal';
 
 const UI_HEADERS = { 'X-Apiman-Client': 'local-ui' } as const;
@@ -14,14 +15,17 @@ function sameKeySet(a: readonly FeatureKey[], b: readonly FeatureKey[]): boolean
 /** Admin dialog for managing per-user Feature Access using a user dropdown and right-side feature panel. */
 export function FeatureAccessDialog({
   currentUserId,
+  onOrderSaved,
   onClose,
 }: {
   currentUserId: string | null;
+  onOrderSaved?: (nextOrder: FeatureKey[]) => void;
   onClose: () => void;
 }) {
   const titleId = useId();
   const closeBtnRef = useRef<HTMLButtonElement>(null);
   const filterInputRef = useRef<HTMLInputElement>(null);
+  const [managerOpen, setManagerOpen] = useState(false);
   const [catalog, setCatalog] = useState<FeatureDescriptor[]>([]);
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [selectedUserId, setSelectedUserId] = useState<string>('');
@@ -170,6 +174,13 @@ export function FeatureAccessDialog({
         <div className="flex items-center gap-1">
           <button
             type="button"
+            className="secondary-button !min-h-[32px] text-xs"
+            onClick={() => setManagerOpen(true)}
+          >
+            <ListOrdered size={14} aria-hidden="true" /> <span className="hidden sm:inline">Feature Manager</span>
+          </button>
+          <button
+            type="button"
             className={`secondary-button !min-h-[32px] text-xs ${filterOpen ? 'bg-white/10' : ''}`}
             aria-expanded={filterOpen}
             aria-controls="feature-access-filter-bar"
@@ -223,7 +234,7 @@ export function FeatureAccessDialog({
             <div className="space-y-3">
               <label className="block space-y-1.5 text-xs">
                 <span className="font-semibold uppercase tracking-wide text-slate-300">
-                  User ({visibleUsers.length})
+                  Users ({visibleUsers.length})
                 </span>
                 <select
                   aria-label="Select user"
@@ -330,6 +341,11 @@ export function FeatureAccessDialog({
                         <span className="min-w-0 flex-1">
                           <span className="flex flex-wrap items-center gap-2">
                             <span className="font-semibold">{feature.label}</span>
+                            {feature.globallyEnabled === false && (
+                              <span className="rounded bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-medium text-rose-200 ring-1 ring-rose-400/30">
+                                Off globally
+                              </span>
+                            )}
                             <span className="rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-[10px] text-slate-400">
                               {feature.enforcement === 'server+ui' ? 'Server + UI' : 'UI'}
                             </span>
@@ -372,6 +388,16 @@ export function FeatureAccessDialog({
       <footer className="panel-footer flex shrink-0 items-center justify-end px-4">
         <button type="button" className="secondary-button !min-h-[30px] text-xs" onClick={onClose}>Done</button>
       </footer>
+      {managerOpen && (
+        <FeatureManagerDialog
+          catalog={catalog}
+          onOrderSaved={(nextOrder) => {
+            onOrderSaved?.(nextOrder);
+            void loadData();
+          }}
+          onClose={() => setManagerOpen(false)}
+        />
+      )}
     </ModalFrame>
   );
 }
