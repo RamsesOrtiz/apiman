@@ -1,4 +1,4 @@
-import { STATUS_META, formatTicketDateTime, type TicketSummary } from './ticketMeta';
+import { STATUS_META, SYSTEM_TYPE_META, formatTicketDateTime, type TicketSummary } from './ticketMeta';
 
 export function TicketListPane({
   isAdmin,
@@ -83,7 +83,12 @@ export function TicketListPane({
                     </div>
                     <div className="mt-1 flex items-center justify-between gap-2 text-[11px] text-slate-400">
                       <span className="truncate">
-                        {isAdmin ? `${ticket.ownerDisplayName ?? ticket.ownerUsername ?? 'User'} · ` : ''}
+                        {isAdmin && ticket.ticketType && ticket.ticketType !== 'support' && (
+                          <span className={`mr-1.5 inline-block rounded px-1 py-0.5 text-[9px] font-semibold ring-1 ${SYSTEM_TYPE_META[ticket.ticketType].className}`}>
+                            {SYSTEM_TYPE_META[ticket.ticketType].label}
+                          </span>
+                        )}
+                        {isAdmin ? `${ticket.ownerDisplayName ?? ticket.ownerUsername ?? 'System'} · ` : ''}
                         {ticket.messageCount}/{ticket.maxMessages} msgs
                       </span>
                       <span className="shrink-0">{formatTicketDateTime(ticket.updatedAt)}</span>

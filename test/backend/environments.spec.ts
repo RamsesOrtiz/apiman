@@ -18,11 +18,11 @@ test.describe('Environments & Variables API', () => {
 
     const createA = await request.post('/api/admin/users', {
       headers: adminHeaders,
-      data: { username: userAName, displayName: 'Env A', password, role: 'user' },
+      data: { username: userAName, email: userAName + '@example.com', displayName: 'Env A', password, role: 'user' },
     });
     const createB = await request.post('/api/admin/users', {
       headers: adminHeaders,
-      data: { username: userBName, displayName: 'Env B', password, role: 'user' },
+      data: { username: userBName, email: userBName + '@example.com', displayName: 'Env B', password, role: 'user' },
     });
     expect(createA.status()).toBe(201);
     expect(createB.status()).toBe(201);

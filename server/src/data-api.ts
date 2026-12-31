@@ -32,6 +32,23 @@ import { apiError, isPlainObject, parseBody, type ApiContext } from './routes/sh
 
 const origins = new Set(ALLOWED_UI_ORIGINS);
 const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+const DEFAULT_DATA_BODY_LIMIT = 256 * 1024;
+const LARGE_BODY_ROUTE_PATTERNS: readonly RegExp[] = [
+  /^\/api\/workspaces\/[^/]+\/import$/,
+  /^\/api\/workspaces\/[^/]+\/requests$/,
+  /^\/api\/requests\/[^/]+$/,
+  /^\/api\/requests\/[^/]+\/snapshots$/,
+  /^\/api\/soap\/execute$/,
+  /^\/api\/soap\/saved$/,
+  /^\/api\/soap\/saved\/[^/]+$/,
+  /^\/api\/soap\/saved\/[^/]+\/snapshots$/,
+  /^\/api\/mocks$/,
+  /^\/api\/mocks\/[^/]+$/,
+];
+const defaultBodyLimit = bodyLimit({
+  maxSize: DEFAULT_DATA_BODY_LIMIT,
+  onError: (c) => apiError(c, 'Request payload exceeds maximum allowed size.', 413),
+});
 
 function resolveUserId(c: ApiContext): string | undefined {
   const authorization = c.req.header('authorization');
@@ -63,6 +80,13 @@ export function createDataApi(): Hono<{ Variables: { userId: string } }> {
     if (!id) return apiError(c, 'Authentication required.', 401);
     c.set('userId', id);
     await next();
+  });
+
+  api.use('*', async (c, next) => {
+    if (!MUTATING_METHODS.has(c.req.method)) return next();
+    const path = c.req.path;
+    if (LARGE_BODY_ROUTE_PATTERNS.some((pattern) => pattern.test(path))) return next();
+    return defaultBodyLimit(c, next);
   });
 
   api.post('/account/password', bodyLimit({ maxSize: 16 * 1024 }), async (c) => {

@@ -19,15 +19,15 @@ test.describe('Support Tickets API (v7)', () => {
 
     const createA = await request.post('/api/admin/users', {
       headers: adminHeaders,
-      data: { username: userAName, displayName: 'Ticket User A', password, role: 'user' },
+      data: { username: userAName, email: userAName + '@example.com', displayName: 'Ticket User A', password, role: 'user' },
     });
     const createB = await request.post('/api/admin/users', {
       headers: adminHeaders,
-      data: { username: userBName, displayName: 'Ticket User B', password, role: 'user' },
+      data: { username: userBName, email: userBName + '@example.com', displayName: 'Ticket User B', password, role: 'user' },
     });
     const createAdm2 = await request.post('/api/admin/users', {
       headers: adminHeaders,
-      data: { username: admin2Name, displayName: 'Ticket Admin 2', password, role: 'admin' },
+      data: { username: admin2Name, email: admin2Name + '@example.com', displayName: 'Ticket Admin 2', password, role: 'admin' },
     });
     expect(createA.status()).toBe(201);
     expect(createB.status()).toBe(201);
@@ -80,9 +80,14 @@ test.describe('Support Tickets API (v7)', () => {
       expect((await request.patch(`/api/tickets/${ticketId}`, { headers: headersA, data: { status: 'resolved' } })).status()).toBe(403);
       expect((await request.delete(`/api/tickets/${ticketId}`, { headers: headersA })).status()).toBe(403);
 
-      // Admin 2 opens ticket (clears Admin 2 unread), replies -> user A sees unread = 1.
-      expect((await request.get(`/api/tickets/${ticketId}`, { headers: headersAdm2 })).status()).toBe(200);
-      expect(((await (await request.get('/api/tickets/unread-count', { headers: headersAdm2 })).json()) as { count: number }).count).toBe(0);
+      // Admin 2 opens ticket (clears Admin 2 unread for this ticket, even if parallel tests create other tickets), replies -> user A sees unread = 1.
+      const adm2DetailRes = await request.get(`/api/tickets/${ticketId}`, { headers: headersAdm2 });
+      expect(adm2DetailRes.status()).toBe(200);
+      expect(((await adm2DetailRes.json()) as { ticket: { unread: boolean } }).ticket.unread).toBe(false);
+      const adm2ListAfterRead = (await (await request.get('/api/tickets', { headers: headersAdm2 })).json()) as {
+        items: Array<{ id: string; unread: boolean }>;
+      };
+      expect(adm2ListAfterRead.items.find((t) => t.id === ticketId)?.unread).toBe(false);
 
       const replyRes = await request.post(`/api/tickets/${ticketId}/messages`, {
         headers: headersAdm2,

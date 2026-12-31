@@ -19,11 +19,11 @@ test.describe('Local Health Monitors API (v8 Wave 4)', () => {
 
     const createA = await request.post('/api/admin/users', {
       headers: adminHeaders,
-      data: { username: userAName, displayName: 'Monitor A', password, role: 'user' },
+      data: { username: userAName, email: userAName + '@example.com', displayName: 'Monitor A', password, role: 'user' },
     });
     const createB = await request.post('/api/admin/users', {
       headers: adminHeaders,
-      data: { username: userBName, displayName: 'Monitor B', password, role: 'user' },
+      data: { username: userBName, email: userBName + '@example.com', displayName: 'Monitor B', password, role: 'user' },
     });
     expect(createA.status()).toBe(201);
     expect(createB.status()).toBe(201);

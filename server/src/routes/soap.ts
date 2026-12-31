@@ -3,7 +3,7 @@ import process from 'node:process';
 import type { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { writeAudit } from '../auth.js';
-import { decryptAuthConfig, encryptAuthConfig, validateAuthConfig } from '../auth-config.js';
+import { decryptAuthConfig, encryptAuthConfig, redactAuthConfig, validateAuthConfig } from '../auth-config.js';
 import { db } from '../db.js';
 import { requireFeature } from '../features.js';
 import { ProxyAbortedError, ProxyUpstreamError, ProxyValidationError, executeProxyRequest } from '../proxy.js';
@@ -15,6 +15,19 @@ import { apiError, historyLimit, isPlainObject, isValidName, jsonHeaders, parseB
 const MAX_SOAP_SNAPSHOTS = 10;
 const MAX_SOAP_BODY_BYTES = 2 * 1024 * 1024;
 const ALLOWED_SOAP_METHODS = new Set(['GET', 'POST']);
+
+function escapeXml(input: string): string {
+  return input
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+function xmlCdata(input: string): string {
+  return `<![CDATA[${input.replace(/\]\]>/g, ']]]]><![CDATA[>')}]]>`;
+}
 
 function truncateUtf8(input: string, maxBytes: number): { value: string; truncated: boolean } {
   const buffer = Buffer.from(input, 'utf8');
@@ -191,16 +204,152 @@ export function registerSoapRoutes(api: Hono<{ Variables: { userId: string } }>)
     }
   });
 
-  // ---- Saved SOAP requests CRUD ----
+  // ---- SOAP collections CRUD & reorder ----
+  api.get('/soap/collections', (c) => {
+    const uid = c.get('userId');
+    const items = db
+      .prepare(
+        `SELECT id, name, sort_order AS sortOrder FROM soap_collections
+         WHERE owner_user_id = ? ORDER BY sort_order ASC, name COLLATE NOCASE`,
+      )
+      .all(uid);
+    return c.json({ items });
+  });
+
+  api.post('/soap/collections', bodyLimit({ maxSize: 16 * 1024 }), async (c) => {
+    const uid = c.get('userId');
+    const body = await parseBody(c);
+    if (!isPlainObject(body) || !isValidName(body.name, 120)) {
+      return apiError(c, 'Collection name must be 1–120 characters.');
+    }
+    const id = crypto.randomUUID();
+    const now = new Date().toISOString();
+    const maxRow = db
+      .prepare('SELECT COALESCE(MAX(sort_order), -1) AS maxOrder FROM soap_collections WHERE owner_user_id = ?')
+      .get(uid) as { maxOrder: number };
+    db.prepare(
+      `INSERT INTO soap_collections (id, owner_user_id, name, sort_order, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+    ).run(id, uid, body.name.trim(), maxRow.maxOrder + 1, now, now);
+    return c.json({ id, name: body.name.trim(), sortOrder: maxRow.maxOrder + 1 }, 201);
+  });
+
+  api.put('/soap/collections/reorder', bodyLimit({ maxSize: 32 * 1024 }), async (c) => {
+    const uid = c.get('userId');
+    const body = await parseBody(c);
+    if (!isPlainObject(body) || !Array.isArray(body.orderedIds) || !body.orderedIds.every((x) => typeof x === 'string')) {
+      return apiError(c, 'orderedIds must be an array of IDs.');
+    }
+    const orderedIds = body.orderedIds as string[];
+    const stmt = db.prepare('UPDATE soap_collections SET sort_order = ?, updated_at = ? WHERE id = ? AND owner_user_id = ?');
+    const now = new Date().toISOString();
+    db.transaction(() => {
+      orderedIds.forEach((id, idx) => stmt.run(idx, now, id, uid));
+    }).immediate();
+    return c.json({ ok: true });
+  });
+
+  api.patch('/soap/collections/:id', bodyLimit({ maxSize: 16 * 1024 }), async (c) => {
+    const uid = c.get('userId');
+    const id = c.req.param('id');
+    const body = await parseBody(c);
+    if (!isPlainObject(body) || !isValidName(body.name, 120)) {
+      return apiError(c, 'Collection name must be 1–120 characters.');
+    }
+    const res = db
+      .prepare('UPDATE soap_collections SET name = ?, updated_at = ? WHERE id = ? AND owner_user_id = ?')
+      .run(body.name.trim(), new Date().toISOString(), id, uid);
+    return res.changes ? c.json({ ok: true }) : apiError(c, 'Collection not found.', 404);
+  });
+
+  api.delete('/soap/collections/:id', (c) => {
+    const uid = c.get('userId');
+    const id = c.req.param('id');
+    const res = db.prepare('DELETE FROM soap_collections WHERE id = ? AND owner_user_id = ?').run(id, uid);
+    return res.changes ? c.json({ ok: true }) : apiError(c, 'Collection not found.', 404);
+  });
+
+  // ---- Saved SOAP requests CRUD, duplicate & reorder ----
   api.get('/soap/saved', (c) => {
     const uid = c.get('userId');
     const items = db
       .prepare(
-        `SELECT id, name, method, url, wsdl_url AS wsdlUrl, sort_order AS sortOrder, updated_at AS updatedAt
-         FROM soap_saved_requests WHERE owner_user_id = ? ORDER BY updated_at DESC, name COLLATE NOCASE`,
+        `SELECT id, name, method, url, wsdl_url AS wsdlUrl, collection_id AS collectionId, sort_order AS sortOrder, updated_at AS updatedAt
+         FROM soap_saved_requests WHERE owner_user_id = ? ORDER BY sort_order ASC, updated_at DESC, name COLLATE NOCASE`,
       )
       .all(uid);
     return c.json({ items });
+  });
+
+  api.put('/soap/saved/reorder', bodyLimit({ maxSize: 32 * 1024 }), async (c) => {
+    const uid = c.get('userId');
+    const body = await parseBody(c);
+    if (
+      !isPlainObject(body) ||
+      (body.collectionId !== null && typeof body.collectionId !== 'string') ||
+      !Array.isArray(body.orderedIds) ||
+      !body.orderedIds.every((x) => typeof x === 'string')
+    ) {
+      return apiError(c, 'Invalid reorder payload.');
+    }
+    const collectionId = body.collectionId as string | null;
+    if (collectionId !== null) {
+      const ownedCol = db.prepare('SELECT id FROM soap_collections WHERE id = ? AND owner_user_id = ?').get(collectionId, uid);
+      if (!ownedCol) return apiError(c, 'Collection not found.', 404);
+    }
+    const orderedIds = body.orderedIds as string[];
+    const stmt = db.prepare(
+      'UPDATE soap_saved_requests SET collection_id = ?, sort_order = ?, updated_at = ? WHERE id = ? AND owner_user_id = ?',
+    );
+    const now = new Date().toISOString();
+    db.transaction(() => {
+      orderedIds.forEach((id, idx) => stmt.run(collectionId, idx, now, id, uid));
+    }).immediate();
+    return c.json({ ok: true });
+  });
+
+  api.post('/soap/saved/:id/duplicate', (c) => {
+    const uid = c.get('userId');
+    const sourceId = c.req.param('id');
+    const source = db
+      .prepare(
+        `SELECT name, method, url, wsdl_url AS wsdlUrl, headers_json AS headersJson, auth_encrypted AS authEncrypted,
+                body, allow_private_network AS allowPrivateNetwork, collection_id AS collectionId
+         FROM soap_saved_requests WHERE id = ? AND owner_user_id = ?`,
+      )
+      .get(sourceId, uid) as
+      | {
+          name: string;
+          method: 'GET' | 'POST';
+          url: string;
+          wsdlUrl: string | null;
+          headersJson: string;
+          authEncrypted: string | null;
+          body: string;
+          allowPrivateNetwork: number;
+          collectionId: string | null;
+        }
+      | undefined;
+    if (!source) return apiError(c, 'Saved SOAP request not found.', 404);
+    const id = crypto.randomUUID();
+    const now = new Date().toISOString();
+    const suffix = ' (copy)';
+    const nextName =
+      source.name.length + suffix.length <= 120
+        ? `${source.name}${suffix}`
+        : `${source.name.slice(0, 120 - suffix.length)}${suffix}`;
+    const maxRow = db
+      .prepare(
+        `SELECT COALESCE(MAX(sort_order), -1) AS maxOrder FROM soap_saved_requests
+         WHERE owner_user_id = ? AND collection_id IS ?`,
+      )
+      .get(uid, source.collectionId) as { maxOrder: number };
+    db.prepare(
+      `INSERT INTO soap_saved_requests (id, owner_user_id, name, method, url, wsdl_url, headers_json, auth_encrypted, body, allow_private_network, collection_id, sort_order, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(id, uid, nextName, source.method, source.url, source.wsdlUrl, source.headersJson, source.authEncrypted, source.body, source.allowPrivateNetwork, source.collectionId, maxRow.maxOrder + 1, now, now);
+    writeAudit('soap.saved_created', uid, uid, { requestId: id, duplicatedFrom: sourceId });
+    return c.json({ id, name: nextName, method: source.method, url: source.url, wsdlUrl: source.wsdlUrl, collectionId: source.collectionId, sortOrder: maxRow.maxOrder + 1, updatedAt: now }, 201);
   });
 
   api.get('/soap/saved/:id', (c) => {
@@ -335,6 +484,16 @@ export function registerSoapRoutes(api: Hono<{ Variables: { userId: string } }>)
     if (body.allowPrivateNetwork !== undefined) {
       db.prepare('UPDATE soap_saved_requests SET allow_private_network = ?, updated_at = ? WHERE id = ? AND owner_user_id = ?').run(body.allowPrivateNetwork ? 1 : 0, now, id, uid);
     }
+    if (body.collectionId !== undefined) {
+      if (body.collectionId !== null && typeof body.collectionId !== 'string') {
+        return apiError(c, 'Invalid collectionId.');
+      }
+      if (body.collectionId !== null) {
+        const ownedCol = db.prepare('SELECT id FROM soap_collections WHERE id = ? AND owner_user_id = ?').get(body.collectionId, uid);
+        if (!ownedCol) return apiError(c, 'Collection not found.', 404);
+      }
+      db.prepare('UPDATE soap_saved_requests SET collection_id = ?, updated_at = ? WHERE id = ? AND owner_user_id = ?').run(body.collectionId, now, id, uid);
+    }
     return c.json({ ok: true, updatedAt: now });
   });
 
@@ -348,6 +507,124 @@ export function registerSoapRoutes(api: Hono<{ Variables: { userId: string } }>)
   });
 
   // ---- Isolated SOAP history ----
+  api.get('/soap/history/export', (c) => {
+    const uid = c.get('userId');
+    const rawFormat = (c.req.query('format') ?? 'xml').toLowerCase();
+    if (rawFormat !== 'xml' && rawFormat !== 'txt') {
+      return apiError(c, 'Export format must be xml or txt.', 400);
+    }
+    const format: 'xml' | 'txt' = rawFormat;
+    const redact = c.req.query('redact') === 'true';
+    const rows = db
+      .prepare(
+        `SELECT id, method, url, wsdl_url AS wsdlUrl, headers_json AS headersJson, body,
+                allow_private_network AS allowPrivateNetwork, auth_encrypted AS authEncrypted,
+                response_status AS responseStatus, response_status_text AS responseStatusText,
+                response_time_ms AS responseTimeMs, response_size_bytes AS responseSizeBytes,
+                response_headers_json AS responseHeadersJson, response_body AS responseBody,
+                response_body_truncated AS responseBodyTruncated, created_at AS createdAt
+         FROM soap_history WHERE owner_user_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?`,
+      )
+      .all(uid, historyLimit()) as Array<{
+      id: string;
+      method: string;
+      url: string;
+      wsdlUrl: string | null;
+      headersJson: string;
+      body: string;
+      allowPrivateNetwork: number;
+      authEncrypted: string | null;
+      responseStatus: number;
+      responseStatusText: string;
+      responseTimeMs: number;
+      responseSizeBytes: number;
+      responseHeadersJson: string;
+      responseBody: string;
+      responseBodyTruncated: number;
+      createdAt: string;
+    }>;
+
+    const entries = rows.map((row) => {
+      const reqHeaders = parseStoredHeaders(row.headersJson).map((h) => ({
+        ...h,
+        value: redact && isSensitiveHeader(h.key) ? '[REDACTED]' : h.value,
+      }));
+      let resHeaders: Record<string, string> = {};
+      try {
+        const parsed: unknown = JSON.parse(row.responseHeadersJson);
+        if (isPlainObject(parsed)) {
+          resHeaders = redact ? redactHeaders(parsed) : (parsed as Record<string, string>);
+        }
+      } catch { /* ignore */ }
+      const decoded = decryptAuthConfig(row.authEncrypted);
+      return {
+        id: row.id,
+        method: row.method,
+        url: row.url,
+        wsdlUrl: row.wsdlUrl,
+        headers: reqHeaders,
+        auth: redact ? redactAuthConfig(decoded.auth) : decoded.auth,
+        body: row.body,
+        allowPrivateNetwork: row.allowPrivateNetwork === 1,
+        response: {
+          status: row.responseStatus,
+          statusText: row.responseStatusText,
+          timeMs: row.responseTimeMs,
+          sizeBytes: row.responseSizeBytes,
+          headers: resHeaders,
+          body: row.responseBody,
+          truncated: row.responseBodyTruncated === 1,
+        },
+        createdAt: row.createdAt,
+      };
+    });
+
+    const stamp = new Date().toISOString().slice(0, 10);
+    if (format === 'xml') {
+      const exportedAt = new Date().toISOString();
+      const xmlEntries = entries
+        .map((e) => {
+          const reqHeaderNodes = e.headers
+            .map((h) => `      <header key="${escapeXml(h.key)}" enabled="${h.enabled}">${escapeXml(h.value)}</header>`)
+            .join('\n');
+          const resHeaderNodes = Object.entries(e.response.headers)
+            .map(([k, v]) => `      <header key="${escapeXml(k)}">${escapeXml(v)}</header>`)
+            .join('\n');
+          return [
+            `  <entry id="${escapeXml(e.id)}" createdAt="${escapeXml(e.createdAt)}">`,
+            `    <request method="${escapeXml(e.method)}" url="${escapeXml(e.url)}"${e.wsdlUrl ? ` wsdlUrl="${escapeXml(e.wsdlUrl)}"` : ''} allowPrivateNetwork="${e.allowPrivateNetwork}">`,
+            `      <headers>`,
+            reqHeaderNodes,
+            `      </headers>`,
+            `      <auth type="${escapeXml(e.auth.type)}" />`,
+            `      <body>${xmlCdata(e.body)}</body>`,
+            `    </request>`,
+            `    <response status="${e.response.status}" statusText="${escapeXml(e.response.statusText)}" timeMs="${e.response.timeMs}" sizeBytes="${e.response.sizeBytes}" truncated="${e.response.truncated}">`,
+            `      <headers>`,
+            resHeaderNodes,
+            `      </headers>`,
+            `      <body>${xmlCdata(e.response.body)}</body>`,
+            `    </response>`,
+            `  </entry>`,
+          ].join('\n');
+        })
+        .join('\n');
+      const content = `<?xml version="1.0" encoding="utf-8"?>\n<soapHistory exportedAt="${escapeXml(exportedAt)}" redacted="${redact}" count="${entries.length}">\n${xmlEntries}\n</soapHistory>\n`;
+      c.header('Content-Type', 'application/xml; charset=utf-8');
+      c.header('Content-Disposition', `attachment; filename="apiman-soap-history-${stamp}.xml"`);
+      return c.body(content);
+    }
+    const text = entries
+      .map(
+        (e) =>
+          `=== ${e.createdAt} | ${e.method} ${e.url}${e.wsdlUrl ? ` (WSDL: ${e.wsdlUrl})` : ''} | ${e.response.status} ${e.response.statusText} (${e.response.timeMs} ms) ===\n${e.body ? `Request Body:\n${e.body}\n` : ''}Response Body:\n${e.response.body}`,
+      )
+      .join('\n\n');
+    c.header('Content-Type', 'text/plain; charset=utf-8');
+    c.header('Content-Disposition', `attachment; filename="apiman-soap-history-${stamp}.txt"`);
+    return c.body(text);
+  });
+
   api.get('/soap/history', (c) => {
     const uid = c.get('userId');
     const items = db

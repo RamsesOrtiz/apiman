@@ -1,11 +1,19 @@
 import crypto from 'node:crypto';
 import type { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
-import { getUserById, writeAudit } from '../auth.js';
+import { createWorkspace, getUserById, writeAudit } from '../auth.js';
 import { db } from '../db.js';
-import { apiError, isPlainObject, parseBody, ticketsMaxOpenPerUser } from './shared.js';
+import { DEFAULT_FEATURE_KEYS, replaceUserFeatures } from '../features.js';
+import { hashPassword } from '../passwords.js';
+import { apiError, isPlainObject, isValidName, parseBody, ticketsMaxOpenPerUser } from './shared.js';
 
 type TicketStatus = 'open' | 'answered' | 'resolved' | 'closed_unsolved' | 'closed' | 'deleted';
+type TicketType = 'support' | 'registration' | 'password_reset';
+type ActorRole = 'user' | 'admin' | 'system';
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const PHONE_RE = /^[0-9+\-() ]{1,40}$/;
+const USERNAME_RE = /^[A-Za-z0-9._-]+$/;
 
 const ALLOWED_STATUS_UPDATES = new Set<Exclude<TicketStatus, 'deleted'>>([
   'open',
@@ -28,16 +36,26 @@ const MAX_MESSAGE_LEN = 4000;
 const MAX_STATUS_MESSAGE_LEN = 500;
 const MAX_MESSAGES_PER_TICKET = 10;
 
+interface TicketMetadata {
+  username?: string;
+  displayName?: string;
+  email?: string;
+  phone?: string | null;
+  userId?: string | null;
+}
+
 interface TicketRow {
   id: string;
-  ownerUserId: string;
+  ownerUserId: string | null;
   ownerUsername: string | null;
   ownerDisplayName: string | null;
+  ticketType: TicketType;
+  metadataJson: string | null;
   title: string;
   status: TicketStatus;
   statusMessage: string | null;
   messageCount: number;
-  lastActorRole: 'user' | 'admin';
+  lastActorRole: ActorRole;
   closedAt: string | null;
   closedByDisplayName: string | null;
   deletedAt: string | null;
@@ -51,16 +69,29 @@ interface TicketMessageRow {
   id: string;
   ticketId: string;
   authorUserId: string | null;
-  authorRole: 'admin' | 'user';
+  authorRole: ActorRole;
   authorDisplayName: string;
   body: string;
   createdAt: string;
 }
 
-function isUnread(row: { status: TicketStatus; lastActorRole: 'user' | 'admin'; updatedAt: string; lastReadAt: string | null }, isAdmin: boolean): boolean {
+function parseMetadata(raw: string | null): TicketMetadata | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return isPlainObject(parsed) ? (parsed as TicketMetadata) : null;
+  } catch {
+    return null;
+  }
+}
+
+function isUnread(row: { status: TicketStatus; lastActorRole: ActorRole; updatedAt: string; lastReadAt: string | null }, isAdmin: boolean): boolean {
   if (row.status === 'deleted') return false;
-  const expectedActor = isAdmin ? 'user' : 'admin';
-  if (row.lastActorRole !== expectedActor) return false;
+  if (isAdmin) {
+    if (row.lastActorRole !== 'user' && row.lastActorRole !== 'system') return false;
+  } else {
+    if (row.lastActorRole !== 'admin') return false;
+  }
   return !row.lastReadAt || row.updatedAt > row.lastReadAt;
 }
 
@@ -70,6 +101,8 @@ function formatTicketSummary(row: TicketRow, isAdmin: boolean) {
     ownerUserId: row.ownerUserId,
     ownerUsername: row.ownerUsername,
     ownerDisplayName: row.ownerDisplayName,
+    ticketType: row.ticketType,
+    metadata: isAdmin ? parseMetadata(row.metadataJson) : null,
     title: row.title,
     status: row.status,
     statusMessage: row.statusMessage,
@@ -88,6 +121,7 @@ function formatTicketSummary(row: TicketRow, isAdmin: boolean) {
 
 const TICKET_SELECT_SQL = `SELECT t.id, t.owner_user_id AS ownerUserId,
                 u.username AS ownerUsername, u.display_name AS ownerDisplayName,
+                t.ticket_type AS ticketType, t.metadata_json AS metadataJson,
                 t.title, t.status, t.status_message AS statusMessage,
                 t.message_count AS messageCount, t.last_actor_role AS lastActorRole,
                 t.closed_at AS closedAt, cb.display_name AS closedByDisplayName,
@@ -130,7 +164,7 @@ export function registerTicketRoutes(api: Hono<{ Variables: { userId: string } }
              FROM support_tickets t
              LEFT JOIN ticket_reads r ON r.ticket_id = t.id AND r.user_id = ?
              WHERE t.status != 'deleted'
-               AND t.last_actor_role = 'user'
+               AND t.last_actor_role IN ('user', 'system')
                AND (r.last_read_at IS NULL OR t.updated_at > r.last_read_at)`,
           )
           .get(uid) as { count: number })
@@ -139,7 +173,8 @@ export function registerTicketRoutes(api: Hono<{ Variables: { userId: string } }
             `SELECT COUNT(*) AS count
              FROM support_tickets t
              LEFT JOIN ticket_reads r ON r.ticket_id = t.id AND r.user_id = ?
-             WHERE t.owner_user_id = ?
+             WHERE t.ticket_type = 'support'
+               AND t.owner_user_id = ?
                AND t.status != 'deleted'
                AND t.last_actor_role = 'admin'
                AND (r.last_read_at IS NULL OR t.updated_at > r.last_read_at)`,
@@ -167,6 +202,7 @@ export function registerTicketRoutes(api: Hono<{ Variables: { userId: string } }
     const params: unknown[] = [uid];
 
     if (!isAdmin) {
+      clauses.push("t.ticket_type = 'support'");
       clauses.push('t.owner_user_id = ?');
       params.push(uid);
       clauses.push("t.status != 'deleted'");
@@ -197,7 +233,7 @@ export function registerTicketRoutes(api: Hono<{ Variables: { userId: string } }
 
     const row = getTicketRow(uid, id);
 
-    if (!row || (!isAdmin && (row.ownerUserId !== uid || row.status === 'deleted'))) {
+    if (!row || (!isAdmin && (row.ticketType !== 'support' || row.ownerUserId !== uid || row.status === 'deleted'))) {
       return apiError(c, 'Ticket not found.', 404);
     }
 
@@ -284,6 +320,8 @@ export function registerTicketRoutes(api: Hono<{ Variables: { userId: string } }
           ownerUserId: uid,
           ownerUsername: actor.username,
           ownerDisplayName: actor.displayName,
+          ticketType: 'support' as TicketType,
+          metadata: null,
           title,
           status: 'open' as TicketStatus,
           statusMessage: null,
@@ -334,12 +372,12 @@ export function registerTicketRoutes(api: Hono<{ Variables: { userId: string } }
     const outcome = db.transaction(() => {
       const existing = db
         .prepare(
-          `SELECT id, owner_user_id AS ownerUserId, status, message_count AS messageCount
+          `SELECT id, owner_user_id AS ownerUserId, ticket_type AS ticketType, status, message_count AS messageCount
            FROM support_tickets WHERE id = ?`,
         )
-        .get(id) as { id: string; ownerUserId: string; status: TicketStatus; messageCount: number } | undefined;
+        .get(id) as { id: string; ownerUserId: string | null; ticketType: TicketType; status: TicketStatus; messageCount: number } | undefined;
 
-      if (!existing || (!isAdmin && (existing.ownerUserId !== uid || existing.status === 'deleted'))) {
+      if (!existing || (!isAdmin && (existing.ticketType !== 'support' || existing.ownerUserId !== uid || existing.status === 'deleted'))) {
         return { ok: false as const, status: 404 as const, error: 'Ticket not found.' };
       }
       if (existing.status === 'deleted') {
@@ -525,5 +563,137 @@ export function registerTicketRoutes(api: Hono<{ Variables: { userId: string } }
     }
 
     return c.json({ ok: true, status: 'deleted', deletedAt: now, statusMessage: reason });
+  });
+
+  api.post('/tickets/:id/approve-registration', bodyLimit({ maxSize: 16 * 1024 }), async (c) => {
+    const uid = c.get('userId');
+    const actor = getUserById(uid);
+    if (!actor) return apiError(c, 'Authentication required.', 401);
+    if (actor.role !== 'admin') return apiError(c, 'Administrator access required.', 403);
+    const id = c.req.param('id');
+
+    const body = await parseBody(c);
+    if (!isPlainObject(body) || typeof body.password !== 'string' || body.password.length < 8 || body.password.length > 256) {
+      return apiError(c, 'A password between 8 and 256 characters is required.');
+    }
+    const role = body.role === undefined ? 'user' : body.role;
+    if (role !== 'user' && role !== 'admin') {
+      return apiError(c, 'Role must be user or admin.');
+    }
+
+    const row = db
+      .prepare('SELECT id, ticket_type AS ticketType, status, metadata_json AS metadataJson FROM support_tickets WHERE id = ?')
+      .get(id) as { id: string; ticketType: TicketType; status: TicketStatus; metadataJson: string | null } | undefined;
+    if (!row) return apiError(c, 'Ticket not found.', 404);
+    if (row.ticketType !== 'registration') return apiError(c, 'This action is only valid for registration tickets.', 400);
+    if (CLOSED_STATUSES.has(row.status)) return apiError(c, 'Ticket is already closed.', 409);
+
+    const meta = parseMetadata(row.metadataJson) ?? {};
+    const username = (typeof body.username === 'string' ? body.username : meta.username ?? '').trim();
+    const displayName = (typeof body.displayName === 'string' ? body.displayName : meta.displayName ?? '').trim();
+    const email = (typeof body.email === 'string' ? body.email : meta.email ?? '').trim().toLowerCase();
+    const rawPhone = body.phone !== undefined ? (typeof body.phone === 'string' ? body.phone.trim() : '') : (meta.phone ?? '').trim();
+
+    if (!isValidName(username, 64) || !USERNAME_RE.test(username)) {
+      return apiError(c, 'Invalid username.');
+    }
+    if (!isValidName(displayName, 80)) {
+      return apiError(c, 'Invalid display name.');
+    }
+    if (!email || email.length > 254 || !EMAIL_RE.test(email)) {
+      return apiError(c, 'A valid email address is required.');
+    }
+    if (rawPhone && !PHONE_RE.test(rawPhone)) {
+      return apiError(c, 'Phone number contains invalid characters (max 40 chars).');
+    }
+    const phone = rawPhone || null;
+
+    if (db.prepare('SELECT 1 FROM users WHERE username = ? COLLATE NOCASE').get(username)) {
+      return apiError(c, 'Username already exists.', 409);
+    }
+    if (db.prepare('SELECT 1 FROM users WHERE LOWER(email) = ?').get(email)) {
+      return apiError(c, 'Email address is already in use.', 409);
+    }
+
+    const newUserId = crypto.randomUUID();
+    const now = new Date().toISOString();
+    const passwordHash = await hashPassword(body.password);
+
+    db.transaction(() => {
+      db.prepare(
+        'INSERT INTO users(id, username, display_name, email, phone, password_hash, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      ).run(newUserId, username, displayName, email, phone, passwordHash, role, now, now);
+      createWorkspace(newUserId);
+      replaceUserFeatures(newUserId, [...DEFAULT_FEATURE_KEYS], uid);
+
+      db.prepare(
+        `UPDATE support_tickets
+         SET owner_user_id = ?, status = 'resolved', status_message = ?, last_actor_role = 'admin',
+             closed_at = ?, closed_by_user_id = ?, updated_at = ?
+         WHERE id = ?`,
+      ).run(newUserId, 'Registration approved and account created.', now, uid, now, id);
+
+      upsertRead(id, uid, now);
+      writeAudit('user.created', uid, newUserId, { role, viaTicket: true });
+      writeAudit('ticket.registration_approved', uid, newUserId, { ticketId: id, ticketType: 'registration' });
+    }).immediate();
+
+    return c.json({ ok: true, userId: newUserId, username, role, status: 'resolved' }, 201);
+  });
+
+  api.post('/tickets/:id/reset-password', bodyLimit({ maxSize: 16 * 1024 }), async (c) => {
+    const uid = c.get('userId');
+    const actor = getUserById(uid);
+    if (!actor) return apiError(c, 'Authentication required.', 401);
+    if (actor.role !== 'admin') return apiError(c, 'Administrator access required.', 403);
+    const id = c.req.param('id');
+
+    const body = await parseBody(c);
+    if (!isPlainObject(body) || typeof body.password !== 'string' || body.password.length < 8 || body.password.length > 256) {
+      return apiError(c, 'A password between 8 and 256 characters is required.');
+    }
+
+    const row = db
+      .prepare('SELECT id, ticket_type AS ticketType, status, metadata_json AS metadataJson FROM support_tickets WHERE id = ?')
+      .get(id) as { id: string; ticketType: TicketType; status: TicketStatus; metadataJson: string | null } | undefined;
+    if (!row) return apiError(c, 'Ticket not found.', 404);
+    if (row.ticketType !== 'password_reset') return apiError(c, 'This action is only valid for password reset tickets.', 400);
+    if (CLOSED_STATUSES.has(row.status)) return apiError(c, 'Ticket is already closed.', 409);
+
+    const meta = parseMetadata(row.metadataJson) ?? {};
+    const target = (
+      (typeof meta.userId === 'string' && meta.userId
+        ? db.prepare('SELECT id, username FROM users WHERE id = ? AND is_system = 0').get(meta.userId)
+        : undefined) ??
+      (typeof meta.username === 'string' && meta.username
+        ? db.prepare('SELECT id, username FROM users WHERE username = ? COLLATE NOCASE AND is_system = 0').get(meta.username)
+        : undefined) ??
+      (typeof meta.email === 'string' && meta.email
+        ? db.prepare('SELECT id, username FROM users WHERE LOWER(email) = ? AND is_system = 0').get(meta.email.toLowerCase())
+        : undefined)
+    ) as { id: string; username: string } | undefined;
+
+    if (!target) {
+      return apiError(c, 'No matching user account found for this reset request.', 404);
+    }
+
+    const now = new Date().toISOString();
+    const passwordHash = await hashPassword(body.password);
+
+    db.transaction(() => {
+      db.prepare('UPDATE users SET password_hash = ?, auth_version = auth_version + 1, updated_at = ? WHERE id = ?')
+        .run(passwordHash, now, target.id);
+      db.prepare('DELETE FROM sessions WHERE user_id = ?').run(target.id);
+      db.prepare(
+        `UPDATE support_tickets
+         SET status = 'resolved', status_message = ?, last_actor_role = 'admin',
+             closed_at = ?, closed_by_user_id = ?, updated_at = ?
+         WHERE id = ?`,
+      ).run('Password reset fulfilled by administrator.', now, uid, now, id);
+      upsertRead(id, uid, now);
+      writeAudit('ticket.password_reset_fulfilled', uid, target.id, { ticketId: id, ticketType: 'password_reset' });
+    }).immediate();
+
+    return c.json({ ok: true, userId: target.id, status: 'resolved' });
   });
 }

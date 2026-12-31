@@ -20,7 +20,7 @@ test.describe('Theme preference API', () => {
 
     const createRes = await request.post('/api/admin/users', {
       headers: adminHeaders,
-      data: { username, displayName: 'Theme User', password, role: 'user' },
+      data: { username, email: username + '@example.com', displayName: 'Theme User', password, role: 'user' },
     });
     expect(createRes.status()).toBe(201);
     const userId = (await createRes.json()).id as string;

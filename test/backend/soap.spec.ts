@@ -17,7 +17,7 @@ test.describe('SOAP / XML & WSDL API (v8 Wave 5)', () => {
     const password = 'soap-password-123';
     const createRes = await request.post('/api/admin/users', {
       headers: adminHeaders,
-      data: { username: userName, displayName: 'SOAP User', password, role: 'user' },
+      data: { username: userName, email: userName + '@example.com', displayName: 'SOAP User', password, role: 'user' },
     });
     expect(createRes.status()).toBe(201);
     const userId = (await createRes.json()).id as string;
@@ -107,11 +107,11 @@ test.describe('SOAP / XML & WSDL API (v8 Wave 5)', () => {
 
     const createA = await request.post('/api/admin/users', {
       headers: adminHeaders,
-      data: { username: userAName, displayName: 'SOAP A', password, role: 'user' },
+      data: { username: userAName, email: userAName + '@example.com', displayName: 'SOAP A', password, role: 'user' },
     });
     const createB = await request.post('/api/admin/users', {
       headers: adminHeaders,
-      data: { username: userBName, displayName: 'SOAP B', password, role: 'user' },
+      data: { username: userBName, email: userBName + '@example.com', displayName: 'SOAP B', password, role: 'user' },
     });
     expect(createA.status()).toBe(201);
     expect(createB.status()).toBe(201);
@@ -227,9 +227,35 @@ test.describe('SOAP / XML & WSDL API (v8 Wave 5)', () => {
       });
       expect(capRes.status()).toBe(409);
 
-      // Delete snapshot & saved request.
+      // Delete snapshot & test collections / duplicate / reorder / export.
       expect((await request.delete(`/api/soap/snapshots/${snapData.id}`, { headers: headersA })).status()).toBe(200);
+
+      // JSON format is rejected for SOAP; XML and TXT are supported.
+      expect((await request.get('/api/soap/history/export?format=json', { headers: headersA })).status()).toBe(400);
+      const exportXml = await request.get('/api/soap/history/export?format=xml&redact=true', { headers: headersA });
+      expect(exportXml.status()).toBe(200);
+      expect(exportXml.headers()['content-type']).toContain('application/xml');
+      const xmlText = await exportXml.text();
+      expect(xmlText).toContain('<soapHistory');
+      expect(xmlText).toContain('[REDACTED]');
+      const exportTxt = await request.get('/api/soap/history/export?format=txt&redact=true', { headers: headersA });
+      expect(exportTxt.status()).toBe(200);
+
+      const colRes = await request.post('/api/soap/collections', { headers: headersA, data: { name: 'Billing SOAP' } });
+      expect(colRes.status()).toBe(201);
+      const colId = (await colRes.json()).id as string;
+      expect((await request.get('/api/soap/collections', { headers: headersA })).status()).toBe(200);
+      expect((await request.patch(`/api/soap/collections/${colId}`, { headers: headersA, data: { name: 'Billing v2' } })).status()).toBe(200);
+      expect((await request.put('/api/soap/collections/reorder', { headers: headersA, data: { orderedIds: [colId] } })).status()).toBe(200);
+
+      const dupRes = await request.post(`/api/soap/saved/${savedId}/duplicate`, { headers: headersA });
+      expect(dupRes.status()).toBe(201);
+      const dupId = (await dupRes.json()).id as string;
+      expect((await request.put('/api/soap/saved/reorder', { headers: headersA, data: { collectionId: colId, orderedIds: [dupId, savedId] } })).status()).toBe(200);
+
+      expect((await request.delete(`/api/soap/saved/${dupId}`, { headers: headersA })).status()).toBe(200);
       expect((await request.delete(`/api/soap/saved/${savedId}`, { headers: headersA })).status()).toBe(200);
+      expect((await request.delete(`/api/soap/collections/${colId}`, { headers: headersA })).status()).toBe(200);
 
       // Audit events recorded.
       const savedCreatedAudit = await (await request.get('/api/admin/audit?action=soap.saved_created&limit=10', { headers: adminHeaders })).text();

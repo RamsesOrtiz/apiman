@@ -12,7 +12,7 @@ const MIN_TTL_SECONDS = 60;
 const MAX_TTL_SECONDS = 86_400;
 
 interface TokenPayload { sub: string; iat: number; exp: number; jti: string; ver: number }
-export interface User { id: string; username: string; displayName: string; role: 'admin' | 'user'; isActive: number; authVersion: number }
+export interface User { id: string; username: string; displayName: string; email?: string | null; phone?: string | null; role: 'admin' | 'user'; isActive: number; isSystem?: number; authVersion: number }
 interface StoredUser extends User { passwordHash: string }
 interface ConfiguredUser { username: string; password: string; roles: string[]; displayName: string }
 
@@ -40,10 +40,13 @@ function validUsername(value: string): boolean { return value.length >= 1 && val
 function validDisplayName(value: string): boolean { return value.trim().length >= 1 && value.trim().length <= 80; }
 
 export function getUserById(id: string): User | undefined {
-  return db.prepare('SELECT id, username, display_name AS displayName, role, is_active AS isActive, auth_version AS authVersion FROM users WHERE id = ?').get(id) as User | undefined;
+  return db.prepare('SELECT id, username, display_name AS displayName, email, phone, role, is_active AS isActive, is_system AS isSystem, auth_version AS authVersion FROM users WHERE id = ?').get(id) as User | undefined;
 }
 export function getUserByUsername(username: string): StoredUser | undefined {
-  return db.prepare('SELECT id, username, display_name AS displayName, role, is_active AS isActive, auth_version AS authVersion, password_hash AS passwordHash FROM users WHERE username = ? COLLATE NOCASE').get(username) as StoredUser | undefined;
+  return db.prepare('SELECT id, username, display_name AS displayName, email, phone, role, is_active AS isActive, is_system AS isSystem, auth_version AS authVersion, password_hash AS passwordHash FROM users WHERE username = ? COLLATE NOCASE').get(username) as StoredUser | undefined;
+}
+export function getSystemUser(): User | undefined {
+  return db.prepare('SELECT id, username, display_name AS displayName, email, phone, role, is_active AS isActive, is_system AS isSystem, auth_version AS authVersion FROM users WHERE is_system = 1 LIMIT 1').get() as User | undefined;
 }
 export function writeAudit(action: string, actorId: string | null = null, targetId: string | null = null, details: Record<string, unknown> = {}): void {
   db.prepare('INSERT INTO audit_events(actor_user_id, target_user_id, action, details_json, created_at) VALUES (?, ?, ?, ?, ?)').run(actorId, targetId, action, JSON.stringify(details), new Date().toISOString());
@@ -70,9 +73,35 @@ function loadConfiguredUsers(): ConfiguredUser[] {
   });
 }
 
+export async function initializeSystemUser(): Promise<void> {
+  const existing = db.prepare('SELECT id FROM users WHERE is_system = 1 LIMIT 1').get();
+  if (existing) return;
+  const sysPassword = process.env.APIMAN_SYSTEM_PASSWORD ?? '';
+  if (!sysPassword) return;
+  const sysUsername = (process.env.APIMAN_SYSTEM_USER?.trim() || 'systemuser');
+  const sysEmail = (process.env.APIMAN_SYSTEM_EMAIL?.trim() || 'system@apiman.com').toLowerCase();
+  if (!validUsername(sysUsername) || sysPassword.length < 8 || sysPassword.length > 256) {
+    throw new AuthConfigError('System user credentials are invalid (APIMAN_SYSTEM_PASSWORD must be 8–256 chars).');
+  }
+  if (db.prepare('SELECT 1 FROM users WHERE username = ? COLLATE NOCASE').get(sysUsername)) return;
+  const id = crypto.randomUUID();
+  const now = new Date().toISOString();
+  const passwordHash = await hashPassword(sysPassword);
+  db.transaction(() => {
+    db.prepare(
+      "INSERT INTO users(id, username, display_name, email, password_hash, role, is_system, created_at, updated_at) VALUES (?, ?, 'System', ?, ?, 'admin', 1, ?, ?)",
+    ).run(id, sysUsername, sysEmail, passwordHash, now, now);
+    createWorkspace(id);
+    writeAudit('users.bootstrap_system', null, id);
+  }).immediate();
+}
+
 export async function initializeUsers(): Promise<void> {
   const count = (db.prepare('SELECT count(*) AS count FROM users').get() as { count: number }).count;
-  if (count > 0) return;
+  if (count > 0) {
+    await initializeSystemUser();
+    return;
+  }
   const importAllowed = process.env.APIMAN_USERS_IMPORT?.toLowerCase() !== 'off';
   if (importAllowed && existsSync(USERS_PATH)) {
     const entries = loadConfiguredUsers();
@@ -103,6 +132,7 @@ export async function initializeUsers(): Promise<void> {
       writeAudit('users.bootstrap_admin', null, id);
     }).immediate();
   }
+  await initializeSystemUser();
 }
 
 /** Throws `AuthConfigError` when the token-signing secret is missing or too short. */

@@ -34,11 +34,11 @@ test.describe('Saved Reordering API', () => {
 
     const createA = await request.post('/api/admin/users', {
       headers: adminHeaders,
-      data: { username: userAName, displayName: 'Reorder A', password, role: 'user' },
+      data: { username: userAName, email: userAName + '@example.com', displayName: 'Reorder A', password, role: 'user' },
     });
     const createB = await request.post('/api/admin/users', {
       headers: adminHeaders,
-      data: { username: userBName, displayName: 'Reorder B', password, role: 'user' },
+      data: { username: userBName, email: userBName + '@example.com', displayName: 'Reorder B', password, role: 'user' },
     });
     expect(createA.status()).toBe(201);
     expect(createB.status()).toBe(201);

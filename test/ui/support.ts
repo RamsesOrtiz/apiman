@@ -19,7 +19,7 @@ export async function getWorkerAdmin(page: Page): Promise<{ username: string; pa
     expect(login.status(), `bootstrap admin login failed: ${await login.text()}`).toBe(200);
     const created = await page.request.post('/api/admin/users', {
       headers: uiConfig.uiHeaders,
-      data: { username, displayName: username, password, role: 'admin' },
+      data: { username, email: `${username}@example.com`, displayName: username, password, role: 'admin' },
     });
     if (created.status() !== 201 && created.status() !== 409) {
       expect(created.status(), `create worker admin failed: ${await created.text()}`).toBe(201);

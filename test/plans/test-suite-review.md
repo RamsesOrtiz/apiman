@@ -1,7 +1,7 @@
 # apiman Test Suite Review & Quality Report
 
 **Reviewed:** 2026-12-24
-**Status:** Improvements applied & verified (2026-12-24)
+**Status:** Historical v5 review; improvements applied & verified (2026-12-24). For the current v10 inventory and follow-up recommendations, see [the test quality evaluation plan](../../plans/test-quality-evaluation-plan.md).
 **Branch:** `v5-mvp`
 **Scope:** Entire `test/` directory (backend API specs, UI POM suite, fixtures, helpers, runners, and test plans)
 

@@ -17,7 +17,7 @@ test.describe('Feature Access API (Wave 4)', () => {
 
     const createRes = await request.post('/api/admin/users', {
       headers: adminHeaders,
-      data: { username, displayName: 'Feature Test User', password, role: 'user' },
+      data: { username, email: username + '@example.com', displayName: 'Feature Test User', password, role: 'user' },
     });
     expect(createRes.status()).toBe(201);
     const createdUser = (await createRes.json()) as { id: string; features: string[] };
@@ -88,6 +88,44 @@ test.describe('Feature Access API (Wave 4)', () => {
       expect(auditRes.status()).toBe(200);
       const audit = (await auditRes.json()) as { items: Array<{ targetUserId: string | null; action: string }> };
       expect(audit.items.some((item) => item.targetUserId === createdUser.id && item.action === 'user.features_updated')).toBe(true);
+
+      // Feature order endpoints (admin-only, validates full unique key list, persists order).
+      expect((await request.get('/api/admin/feature-order', { headers: newHeaders })).status()).toBe(403);
+      const origOrderRes = await request.get('/api/admin/feature-order', { headers: adminHeaders });
+      expect(origOrderRes.status()).toBe(200);
+      const origOrder = ((await origOrderRes.json()) as { order: string[] }).order;
+      expect(origOrder.length).toBe(9);
+
+      // Invalid order -> 400 (missing or duplicate key).
+      expect((await request.put('/api/admin/feature-order', { headers: adminHeaders, data: { order: ['workbench'] } })).status()).toBe(400);
+      const swapped = [...origOrder];
+      [swapped[0], swapped[1]] = [swapped[1]!, swapped[0]!];
+      const saveOrderRes = await request.put('/api/admin/feature-order', { headers: adminHeaders, data: { order: swapped } });
+      expect(saveOrderRes.status()).toBe(200);
+      expect(((await saveOrderRes.json()) as { order: string[] }).order[0]).toBe(origOrder[1]);
+
+      const orderAudit = await (await request.get('/api/admin/audit?action=features.order_updated&limit=5', { headers: adminHeaders })).text();
+      expect(orderAudit).toContain('features.order_updated');
+
+      // Global enable/disable for regular users (admins always retain access, cannot disable all -> 409).
+      const allOff = Object.fromEntries(origOrder.map((k) => [k, false]));
+      expect((await request.put('/api/admin/feature-order', { headers: adminHeaders, data: { order: origOrder, globallyEnabled: allOff } })).status()).toBe(409);
+
+      const disableDocsRes = await request.put('/api/admin/feature-order', {
+        headers: adminHeaders,
+        data: { order: origOrder, globallyEnabled: { docs: false } },
+      });
+      expect(disableDocsRes.status()).toBe(200);
+      // Regular user gets 403 on /api/docs while admin still gets 200.
+      expect((await request.get('/api/docs', { headers: newHeaders })).status()).toBe(403);
+      expect((await request.get('/api/docs', { headers: adminHeaders })).status()).toBe(200);
+
+      // Restore original order & re-enable docs globally.
+      await request.put('/api/admin/feature-order', {
+        headers: adminHeaders,
+        data: { order: origOrder, globallyEnabled: { docs: true } },
+      });
+      expect((await request.get('/api/docs', { headers: newHeaders })).status()).toBe(200);
     } finally {
       await request.delete(`/api/admin/users/${createdUser.id}`, { headers: adminHeaders });
     }

@@ -20,13 +20,15 @@ import {
   WrapText,
   X,
 } from 'lucide-react';
-import type { KeyValueRow, ProxyAuthConfig, ProxyResponse } from '../types';
+import type { KeyValueRow, ProxyAuthConfig, ProxyResponse, SavedCollection } from '../types';
 import { editorSearchExtension, lineWrappingExtension, openEditorSearch } from '../utils/editorSearch';
 import { formatSize, isMac, newRow, readProxyResponse, statusMeta } from '../utils/http';
 import { AuthEditor } from './AuthEditor';
+import { ExportHistoryModal } from './ExportHistoryModal';
 import { useTheme } from '../theme';
-import { ConfirmModal, ModalFrame } from './Modal';
+import { ConfirmModal, ModalFrame, PromptModal } from './Modal';
 import { SoapSidebar, type SoapHistorySummary, type SoapSavedSummary } from './soap/SoapSidebar';
+import { RailResizeHandle } from './rail/RailPrimitives';
 import { SoapSnapshotsModal } from './soap/SoapSnapshotsModal';
 import { KeyValueEditor, PrivateNetworkControl } from './ui';
 
@@ -121,9 +123,11 @@ export function SoapXmlView({
   const wsdlCloseBtnRef = useRef<HTMLButtonElement>(null);
 
   const [railTab, setRailTab] = useState<'History' | 'Saved'>('History');
+  const [sidebarWidth, setSidebarWidth] = useState(280);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [historyItems, setHistoryItems] = useState<SoapHistorySummary[]>([]);
   const [savedItems, setSavedItems] = useState<SoapSavedSummary[]>([]);
+  const [collections, setCollections] = useState<SavedCollection[]>([]);
   const [railLoading, setRailLoading] = useState(true);
   const [selectedHistoryId, setSelectedHistoryId] = useState<string | null>(null);
   const [loadedSavedId, setLoadedSavedId] = useState<string | null>(null);
@@ -160,7 +164,16 @@ export function SoapXmlView({
   const [snapshotsOpen, setSnapshotsOpen] = useState(false);
 
   const [confirmClearHistory, setConfirmClearHistory] = useState(false);
+  const [exportHistoryOpen, setExportHistoryOpen] = useState(false);
   const [pendingDeleteSaved, setPendingDeleteSaved] = useState<SoapSavedSummary | null>(null);
+  const [pendingDeleteCollection, setPendingDeleteCollection] = useState<SavedCollection | null>(null);
+  const [collectionPrompt, setCollectionPrompt] = useState<{
+    title: string;
+    initialValue?: string;
+    submitLabel: string;
+    onSubmit: (name: string) => Promise<void>;
+  } | null>(null);
+  const [promptBusy, setPromptBusy] = useState(false);
 
   const reqExtensions = useMemo(() => (wrapReq ? XML_WRAP_EXT : XML_EXT), [wrapReq]);
   const resExtensions = useMemo(() => (wrapRes ? XML_WRAP_EXT : XML_EXT), [wrapRes]);
@@ -182,9 +195,10 @@ export function SoapXmlView({
   const loadSidebarData = useCallback(async () => {
     setRailLoading(true);
     try {
-      const [hRes, sRes] = await Promise.all([
+      const [hRes, sRes, cRes] = await Promise.all([
         fetch('/api/soap/history', { cache: 'no-store', headers: { 'X-Apiman-Client': 'local-ui' } }),
         fetch('/api/soap/saved', { cache: 'no-store', headers: { 'X-Apiman-Client': 'local-ui' } }),
+        fetch('/api/soap/collections', { cache: 'no-store', headers: { 'X-Apiman-Client': 'local-ui' } }),
       ]);
       if (hRes.ok) {
         const hData = (await hRes.json()) as { items?: SoapHistorySummary[] };
@@ -193,6 +207,10 @@ export function SoapXmlView({
       if (sRes.ok) {
         const sData = (await sRes.json()) as { items?: SoapSavedSummary[] };
         setSavedItems(sData.items ?? []);
+      }
+      if (cRes.ok) {
+        const cData = (await cRes.json()) as { items?: SavedCollection[] };
+        setCollections(cData.items ?? []);
       }
     } catch {
       /* ignore transient fetch errors */
@@ -496,56 +514,137 @@ export function SoapXmlView({
     URL.revokeObjectURL(objUrl);
   }
 
-  const sidebarContent = (
-    <SoapSidebar
-      activeTab={railTab}
-      onTabChange={setRailTab}
-      history={historyItems}
-      saved={savedItems}
-      selectedHistoryId={selectedHistoryId}
-      selectedSavedId={loadedSavedId}
-      loading={railLoading}
-      onSelectHistory={(id) => void restoreHistory(id)}
-      onDeleteHistory={(id) => void deleteHistoryItem(id)}
-      onClearHistory={() => setConfirmClearHistory(true)}
-      onSelectSaved={(id) => void restoreSaved(id)}
-      onDeleteSaved={(id) => {
-        const target = savedItems.find((s) => s.id === id);
-        if (target) setPendingDeleteSaved(target);
-      }}
-    />
-  );
+  async function duplicateSaved(id: string) {
+    const res = await fetch(`/api/soap/saved/${encodeURIComponent(id)}/duplicate`, {
+      method: 'POST',
+      headers: { 'X-Apiman-Client': 'local-ui' },
+    });
+    if (res.ok) await loadSidebarData();
+  }
+
+  async function moveSaved(id: string, collectionId: string | null) {
+    const res = await fetch(`/api/soap/saved/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      headers: UI_HEADERS,
+      body: JSON.stringify({ collectionId }),
+    });
+    if (res.ok) await loadSidebarData();
+  }
+
+  async function reorderCollections(orderedIds: string[]) {
+    const res = await fetch('/api/soap/collections/reorder', {
+      method: 'PUT',
+      headers: UI_HEADERS,
+      body: JSON.stringify({ orderedIds }),
+    });
+    if (res.ok) await loadSidebarData();
+  }
+
+  async function reorderRequests(collectionId: string | null, orderedIds: string[]) {
+    const res = await fetch('/api/soap/saved/reorder', {
+      method: 'PUT',
+      headers: UI_HEADERS,
+      body: JSON.stringify({ collectionId, orderedIds }),
+    });
+    if (res.ok) await loadSidebarData();
+  }
+
+  function addCollection() {
+    setCollectionPrompt({
+      title: 'New SOAP collection',
+      submitLabel: 'Create',
+      onSubmit: async (name) => {
+        const res = await fetch('/api/soap/collections', {
+          method: 'POST',
+          headers: UI_HEADERS,
+          body: JSON.stringify({ name }),
+        });
+        if (res.ok) await loadSidebarData();
+      },
+    });
+  }
+
+  function renameCollection(id: string) {
+    const current = collections.find((c) => c.id === id);
+    if (!current) return;
+    setCollectionPrompt({
+      title: 'Rename SOAP collection',
+      initialValue: current.name,
+      submitLabel: 'Rename',
+      onSubmit: async (name) => {
+        const res = await fetch(`/api/soap/collections/${encodeURIComponent(id)}`, {
+          method: 'PATCH',
+          headers: UI_HEADERS,
+          body: JSON.stringify({ name }),
+        });
+        if (res.ok) await loadSidebarData();
+      },
+    });
+  }
+
+  async function confirmDeleteCollection() {
+    if (!pendingDeleteCollection) return;
+    const id = pendingDeleteCollection.id;
+    const res = await fetch(`/api/soap/collections/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      headers: { 'X-Apiman-Client': 'local-ui' },
+    });
+    setPendingDeleteCollection(null);
+    if (res.ok) await loadSidebarData();
+  }
+
+  const sidebarProps = {
+    activeTab: railTab,
+    onTabChange: setRailTab,
+    history: historyItems,
+    saved: savedItems,
+    collections,
+    selectedHistoryId,
+    selectedSavedId: loadedSavedId,
+    loading: railLoading,
+    onSelectHistory: (id: string) => void restoreHistory(id),
+    onDeleteHistory: (id: string) => void deleteHistoryItem(id),
+    onClearHistory: () => setConfirmClearHistory(true),
+    onExportHistory: () => setExportHistoryOpen(true),
+    onSelectSaved: (id: string) => void restoreSaved(id),
+    onDuplicateSaved: (id: string) => void duplicateSaved(id),
+    onDeleteSaved: (id: string) => {
+      const target = savedItems.find((s) => s.id === id);
+      if (target) setPendingDeleteSaved(target);
+    },
+    onMoveSaved: (id: string, collectionId: string | null) => void moveSaved(id, collectionId),
+    onReorderCollections: (orderedIds: string[]) => void reorderCollections(orderedIds),
+    onReorderRequests: (collectionId: string | null, orderedIds: string[]) => void reorderRequests(collectionId, orderedIds),
+    onRenameCollection: renameCollection,
+    onDeleteCollection: (id: string) => {
+      const target = collections.find((c) => c.id === id);
+      if (target) setPendingDeleteCollection(target);
+    },
+    onAddCollection: addCollection,
+  };
+
+  const sidebarContent = <SoapSidebar {...sidebarProps} />;
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
-      {/* Desktop sidebar */}
-      <aside aria-label="SOAP History and Saved" className="sidebar hidden w-[260px] shrink-0 flex-col border-r border-white/[0.08] lg:flex">
+      {/* Desktop sidebar (resizable, locked open >= 1024px) */}
+      <aside
+        aria-label="SOAP History and Saved"
+        style={{ width: `${sidebarWidth}px` }}
+        className="sidebar hidden shrink-0 flex-col lg:flex"
+      >
         {sidebarContent}
       </aside>
+      <div className="hidden lg:flex">
+        <RailResizeHandle width={sidebarWidth} onChange={setSidebarWidth} label="Resize SOAP sidebar" />
+      </div>
 
       {/* Mobile drawer */}
       {sidebarOpen && (
         <div className="fixed inset-0 z-40 flex lg:hidden">
           <button type="button" aria-label="Close SOAP sidebar" tabIndex={-1} className="absolute inset-0 bg-black/60" onClick={() => setSidebarOpen(false)} />
           <aside role="dialog" aria-modal="true" aria-label="SOAP History and Saved" className="sidebar drawer relative flex h-full w-[min(290px,86vw)] flex-col">
-            <SoapSidebar
-              activeTab={railTab}
-              onTabChange={setRailTab}
-              history={historyItems}
-              saved={savedItems}
-              selectedHistoryId={selectedHistoryId}
-              selectedSavedId={loadedSavedId}
-              loading={railLoading}
-              onSelectHistory={(id) => void restoreHistory(id)}
-              onDeleteHistory={(id) => void deleteHistoryItem(id)}
-              onClearHistory={() => setConfirmClearHistory(true)}
-              onSelectSaved={(id) => void restoreSaved(id)}
-              onDeleteSaved={(id) => {
-                const target = savedItems.find((s) => s.id === id);
-                if (target) setPendingDeleteSaved(target);
-              }}
-              onClose={() => setSidebarOpen(false)}
-            />
+            <SoapSidebar {...sidebarProps} onClose={() => setSidebarOpen(false)} />
           </aside>
         </div>
       )}
@@ -867,6 +966,47 @@ export function SoapXmlView({
           tone="danger"
           onCancel={() => setConfirmClearHistory(false)}
           onConfirm={() => void clearAllHistory()}
+        />
+
+        {exportHistoryOpen && (
+          <ExportHistoryModal
+            count={historyItems.length}
+            endpoint="/api/soap/history/export"
+            title="Export SOAP history"
+            defaultFilenamePrefix="apiman-soap-history"
+            primaryFormat="xml"
+            onClose={() => setExportHistoryOpen(false)}
+          />
+        )}
+
+        <ConfirmModal
+          open={pendingDeleteCollection !== null}
+          title="Delete SOAP collection?"
+          description={pendingDeleteCollection ? `Delete "${pendingDeleteCollection.name}"? Its saved SOAP requests will move to Uncategorized.` : ''}
+          confirmLabel="Delete collection"
+          tone="danger"
+          onCancel={() => setPendingDeleteCollection(null)}
+          onConfirm={() => void confirmDeleteCollection()}
+        />
+
+        <PromptModal
+          open={collectionPrompt !== null}
+          title={collectionPrompt?.title ?? ''}
+          label="Collection name"
+          placeholder="e.g. Billing SOAP"
+          initialValue={collectionPrompt?.initialValue}
+          maxLength={120}
+          submitLabel={collectionPrompt?.submitLabel ?? 'Save'}
+          busy={promptBusy}
+          onCancel={() => { if (!promptBusy) setCollectionPrompt(null); }}
+          onSubmit={(value) => {
+            if (!collectionPrompt || promptBusy) return;
+            setPromptBusy(true);
+            void collectionPrompt.onSubmit(value).finally(() => {
+              setPromptBusy(false);
+              setCollectionPrompt(null);
+            });
+          }}
         />
 
         <ConfirmModal

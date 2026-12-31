@@ -164,7 +164,7 @@ test.describe('Health & Auth API', () => {
     const password = 'auth-user-password-123';
     const created = await request.post('/api/admin/users', {
       headers: { Authorization: `Bearer ${adminToken}` },
-      data: { username, displayName: 'Auth API User', password, role: 'user' },
+      data: { username, email: username + '@example.com', displayName: 'Auth API User', password, role: 'user' },
     });
     expect(created.status()).toBe(201);
     const userId = (await created.json()).id as string;
@@ -172,7 +172,7 @@ test.describe('Health & Auth API', () => {
     try {
       const login = await request.post('/api/auth/session', {
         headers: UI_HEADERS,
-        data: { username, password },
+        data: { username, email: username + '@example.com', password },
       });
       expect(login.status()).toBe(200);
       const payload = await login.json();
@@ -205,7 +205,7 @@ test.describe('Health & Auth API', () => {
 
     const created = await request.post('/api/admin/users', {
       headers: adminHeaders,
-      data: { username, displayName: 'PW Change User', password: initialPassword, role: 'user' },
+      data: { username, email: username + '@example.com', displayName: 'PW Change User', password: initialPassword, role: 'user' },
     });
     expect(created.status()).toBe(201);
     const userId = (await created.json()).id as string;
@@ -214,8 +214,8 @@ test.describe('Health & Auth API', () => {
     const sessionB = await playwright.request.newContext({ baseURL: TEST_SERVER_BASE_URL });
     try {
       const oldBearer = await getTokenFor(request, username, initialPassword);
-      expect((await sessionA.post('/api/auth/session', { headers: UI_HEADERS, data: { username, password: initialPassword } })).status()).toBe(200);
-      expect((await sessionB.post('/api/auth/session', { headers: UI_HEADERS, data: { username, password: initialPassword } })).status()).toBe(200);
+      expect((await sessionA.post('/api/auth/session', { headers: UI_HEADERS, data: { username, email: username + '@example.com', password: initialPassword } })).status()).toBe(200);
+      expect((await sessionB.post('/api/auth/session', { headers: UI_HEADERS, data: { username, email: username + '@example.com', password: initialPassword } })).status()).toBe(200);
 
       expect((await sessionA.post('/api/account/password', {
         headers: UI_HEADERS,
@@ -243,8 +243,8 @@ test.describe('Health & Auth API', () => {
       expect((await sessionB.get('/api/workspaces', { headers: UI_HEADERS })).status()).toBe(401);
       expect((await request.get('/api/workspaces', { headers: { Authorization: `Bearer ${oldBearer}` } })).status()).toBe(401);
 
-      expect((await request.post('/api/auth/token', { data: { username, password: initialPassword } })).status()).toBe(401);
-      expect((await request.post('/api/auth/token', { data: { username, password: nextPassword } })).status()).toBe(200);
+      expect((await request.post('/api/auth/token', { data: { username, email: username + '@example.com', password: initialPassword } })).status()).toBe(401);
+      expect((await request.post('/api/auth/token', { data: { username, email: username + '@example.com', password: nextPassword } })).status()).toBe(200);
     } finally {
       await sessionA.dispose();
       await sessionB.dispose();
@@ -255,10 +255,10 @@ test.describe('Health & Auth API', () => {
   test('AUTH-RATE-01: Five failed UI logins trigger a 15 minute cooldown', async ({ request }) => {
     const username = `rate${Date.now()}`;
     for (let index = 0; index < 5; index += 1) {
-      const response = await request.post('/api/auth/session', { headers: UI_HEADERS, data: { username, password: 'wrong-password' } });
+      const response = await request.post('/api/auth/session', { headers: UI_HEADERS, data: { username, email: username + '@example.com', password: 'wrong-password' } });
       expect(response.status()).toBe(401);
     }
-    const blocked = await request.post('/api/auth/session', { headers: UI_HEADERS, data: { username, password: 'wrong-password' } });
+    const blocked = await request.post('/api/auth/session', { headers: UI_HEADERS, data: { username, email: username + '@example.com', password: 'wrong-password' } });
     expect(blocked.status()).toBe(429);
   });
 
@@ -270,7 +270,7 @@ test.describe('Health & Auth API', () => {
 
     const created = await request.post('/api/admin/users', {
       headers: adminHeaders,
-      data: { username, displayName: 'PW Throttle User', password, role: 'user' },
+      data: { username, email: username + '@example.com', displayName: 'PW Throttle User', password, role: 'user' },
     });
     expect(created.status()).toBe(201);
     const userId = (await created.json()).id as string;

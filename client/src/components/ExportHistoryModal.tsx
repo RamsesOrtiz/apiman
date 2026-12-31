@@ -4,14 +4,22 @@ import { ModalFrame } from './Modal';
 
 export function ExportHistoryModal({
   count,
+  endpoint = '/api/history/export',
+  title = 'Export history',
+  defaultFilenamePrefix = 'apiman-history',
+  primaryFormat = 'json',
   onClose,
 }: {
   count: number;
+  endpoint?: string;
+  title?: string;
+  defaultFilenamePrefix?: string;
+  primaryFormat?: 'json' | 'xml';
   onClose: () => void;
 }) {
   const titleId = useId();
   const exportBtnRef = useRef<HTMLButtonElement>(null);
-  const [format, setFormat] = useState<'json' | 'txt'>('json');
+  const [format, setFormat] = useState<'json' | 'xml' | 'txt'>(primaryFormat);
   const [redact, setRedact] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -22,7 +30,7 @@ export function ExportHistoryModal({
     setError('');
     try {
       const params = new URLSearchParams({ format, redact: redact ? 'true' : 'false' });
-      const result = await fetch(`/api/history/export?${params.toString()}`, {
+      const result = await fetch(`${endpoint}?${params.toString()}`, {
         cache: 'no-store',
         headers: { 'X-Apiman-Client': 'local-ui' },
       });
@@ -40,7 +48,7 @@ export function ExportHistoryModal({
       const blob = await result.blob();
       const disposition = result.headers.get('content-disposition') ?? '';
       const match = disposition.match(/filename="([^"]+)"/);
-      const filename = match?.[1] ?? `apiman-history.${format}`;
+      const filename = match?.[1] ?? `${defaultFilenamePrefix}.${format}`;
       const objectUrl = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = objectUrl;
@@ -68,7 +76,7 @@ export function ExportHistoryModal({
         <header className="panel-heading flex items-center justify-between gap-2 px-4 py-3">
           <h2 id={titleId} className="inline-flex items-center gap-2 text-sm font-semibold text-slate-100">
             <Download size={15} aria-hidden="true" className="text-sky-300" />
-            Export history
+            {title}
           </h2>
           <button
             type="button"
@@ -91,9 +99,9 @@ export function ExportHistoryModal({
           <fieldset className="space-y-2">
             <legend className="text-xs font-medium text-slate-300">Format</legend>
             <div className="grid grid-cols-2 gap-2">
-              <label className={`flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm ${format === 'json' ? 'border-sky-400/60 bg-sky-500/10 text-slate-100' : 'border-white/10 text-slate-300 hover:bg-white/[0.04]'}`}>
-                <input type="radio" name="export-format" value="json" checked={format === 'json'} onChange={() => setFormat('json')} className="accent-sky-400" />
-                JSON
+              <label className={`flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm ${format === primaryFormat ? 'border-sky-400/60 bg-sky-500/10 text-slate-100' : 'border-white/10 text-slate-300 hover:bg-white/[0.04]'}`}>
+                <input type="radio" name="export-format" value={primaryFormat} checked={format === primaryFormat} onChange={() => setFormat(primaryFormat)} className="accent-sky-400" />
+                {primaryFormat.toUpperCase()}
               </label>
               <label className={`flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm ${format === 'txt' ? 'border-sky-400/60 bg-sky-500/10 text-slate-100' : 'border-white/10 text-slate-300 hover:bg-white/[0.04]'}`}>
                 <input type="radio" name="export-format" value="txt" checked={format === 'txt'} onChange={() => setFormat('txt')} className="accent-sky-400" />

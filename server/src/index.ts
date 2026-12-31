@@ -15,6 +15,7 @@ import {
   tokenTtlSeconds,
   verifyBearerHeader,
   initializeUsers,
+  getSystemUser,
   getUserByUsername,
   writeAudit,
 } from './auth.js';
@@ -29,7 +30,7 @@ import type { ExecuteRequest, TokenRequest } from './types.js';
 import { db, closeDatabase } from './db.js';
 import { applyMigrations } from './migrations.js';
 import { createDataApi } from './data-api.js';
-import { getUserFeatures, userHasFeature } from './features.js';
+import { getFeatureOrder, getUserFeatures, userHasFeature } from './features.js';
 import { handlePublicMockRequest } from './routes/mocks.js';
 import { startMonitorScheduler } from './monitors-scheduler.js';
 import { historyLimit } from './routes/shared.js';
@@ -71,7 +72,66 @@ function sessionCookie(value: string, requestUrl: string): string {
 function removeExpiredSessions(): void {
   db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(Date.now());
   db.prepare('DELETE FROM audit_events WHERE created_at < ?').run(new Date(Date.now() - 90 * 24 * 60 * 60_000).toISOString());
+  db.prepare('DELETE FROM public_request_attempts WHERE window_start <= ?').run(Date.now() - PUBLIC_REQUEST_WINDOW_MS);
   pruneLoginAttempts();
+}
+
+const PUBLIC_REQUEST_WINDOW_MS = 15 * 60_000;
+const PUBLIC_REQUEST_MAX_PER_IP = 5;
+const MAX_OPEN_SYSTEM_TICKETS = 20;
+const PUBLIC_EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const PUBLIC_PHONE_RE = /^[0-9+\-() ]{1,40}$/;
+const PUBLIC_USERNAME_RE = /^[A-Za-z0-9._-]+$/;
+
+function resolvePublicClientIp(forwardedForHeader: string | undefined): string {
+  const trustProxy = process.env.APIMAN_TRUST_PROXY?.toLowerCase() === 'true';
+  if (!trustProxy) return 'local';
+  const candidate = forwardedForHeader?.split(',')[0]?.trim();
+  return candidate ? candidate.slice(0, 64) : 'local';
+}
+
+function consumePublicRequestSlot(ip: string, now = Date.now()): { allowed: boolean; retryAfterSeconds: number } {
+  const key = `pubreq:${ip}`;
+  return db.transaction(() => {
+    const row = db
+      .prepare('SELECT attempts, window_start AS windowStart FROM public_request_attempts WHERE key = ?')
+      .get(key) as { attempts: number; windowStart: number } | undefined;
+    const inWindow = row !== undefined && now - row.windowStart < PUBLIC_REQUEST_WINDOW_MS;
+    if (inWindow && row.attempts >= PUBLIC_REQUEST_MAX_PER_IP) {
+      const retryAfterSeconds = Math.max(1, Math.ceil((row.windowStart + PUBLIC_REQUEST_WINDOW_MS - now) / 1000));
+      return { allowed: false, retryAfterSeconds };
+    }
+    const nextAttempts = inWindow ? row.attempts + 1 : 1;
+    const nextWindowStart = inWindow ? row.windowStart : now;
+    db.prepare(
+      `INSERT INTO public_request_attempts(key, attempts, window_start)
+       VALUES (?, ?, ?)
+       ON CONFLICT(key) DO UPDATE SET attempts = excluded.attempts, window_start = excluded.window_start`,
+    ).run(key, nextAttempts, nextWindowStart);
+    return { allowed: true, retryAfterSeconds: 0 };
+  }).immediate();
+}
+
+function hasOpenSystemTicketFor(ticketType: 'registration' | 'password_reset', email: string, username: string): boolean {
+  const normalizedUser = username.trim().toLowerCase();
+  const rows = db
+    .prepare(
+      `SELECT metadata_json AS metadataJson
+       FROM support_tickets
+       WHERE ticket_type = ? AND status IN ('open', 'answered')`,
+    )
+    .all(ticketType) as Array<{ metadataJson: string | null }>;
+  for (const row of rows) {
+    if (!row.metadataJson) continue;
+    try {
+      const parsed = JSON.parse(row.metadataJson) as { email?: unknown; username?: unknown };
+      if (typeof parsed.email === 'string' && parsed.email.trim().toLowerCase() === email) return true;
+      if (typeof parsed.username === 'string' && parsed.username.trim().toLowerCase() === normalizedUser) return true;
+    } catch {
+      /* ignore malformed metadata */
+    }
+  }
+  return false;
 }
 
 removeExpiredSessions();
@@ -304,10 +364,12 @@ app.get('/api/auth/session', (c) => {
   if (session) {
     const features = getUserFeatures(session.userId, session.role);
     const theme = getUserTheme(session.userId);
+    const featureOrder = getFeatureOrder();
     return c.json({
       authenticated: true,
       displayName: session.displayName,
       user: { id: session.userId, username: session.username, displayName: session.displayName, role: session.role, features, theme },
+      featureOrder,
     });
   }
   return c.json({ authenticated: false });
@@ -338,12 +400,14 @@ app.post(
       .run(hashSessionId(sessionId), user.id, createdAtMs + tokenTtlSeconds() * 1000, new Date(createdAtMs).toISOString(), createdAtMs);
     const features = getUserFeatures(user.id, user.role);
     const theme = getUserTheme(user.id);
+    const featureOrder = getFeatureOrder();
     c.header('Set-Cookie', sessionCookie(sessionId, c.req.url));
     c.header('Cache-Control', 'no-store');
     return c.json({
       authenticated: true,
       displayName: user.displayName,
       user: { id: user.id, username: user.username, displayName: user.displayName, role: user.role, features, theme },
+      featureOrder,
     }, 200);
   },
 );
@@ -359,6 +423,204 @@ app.post('/api/auth/logout', (c) => {
   c.header('Cache-Control', 'no-store');
   return c.json({ authenticated: false });
 });
+
+app.post(
+  '/api/auth/register-request',
+  bodyLimit({
+    maxSize: 16 * 1024,
+    onError: (c) => c.json({ error: 'Request payload exceeds maximum allowed size.' }, 413),
+  }),
+  async (c) => {
+    c.header('Cache-Control', 'no-store');
+    if (!isLocalUiRequest(c.req.header('origin'), c.req.header('x-apiman-client'))) {
+      return c.json({ error: 'Registration requests are available only from the local apiman UI.' }, 403);
+    }
+
+    const slot = consumePublicRequestSlot(resolvePublicClientIp(c.req.header('x-forwarded-for')));
+    if (!slot.allowed) {
+      c.header('Retry-After', String(slot.retryAfterSeconds));
+      return c.json({ error: 'Too many requests. Try again later.' }, 429);
+    }
+
+    let body: unknown;
+    try {
+      body = await c.req.json<unknown>();
+    } catch {
+      return c.json({ error: 'Invalid JSON request body.' }, 400);
+    }
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return c.json({ error: 'Invalid request body.' }, 400);
+    }
+    const raw = body as Record<string, unknown>;
+    const username = typeof raw.username === 'string' ? raw.username.trim() : '';
+    const displayName = typeof raw.displayName === 'string' ? raw.displayName.trim() : '';
+    const email = typeof raw.email === 'string' ? raw.email.trim().toLowerCase() : '';
+    const rawPhone = typeof raw.phone === 'string' ? raw.phone.trim() : '';
+
+    if (username.length < 1 || username.length > 64 || !PUBLIC_USERNAME_RE.test(username)) {
+      return c.json({ error: 'Username must be 1–64 letters, digits, dots, underscores, or hyphens.' }, 400);
+    }
+    if (displayName.length < 1 || displayName.length > 80) {
+      return c.json({ error: 'Display name must be between 1 and 80 characters.' }, 400);
+    }
+    if (!email || email.length > 254 || !PUBLIC_EMAIL_RE.test(email)) {
+      return c.json({ error: 'A valid email address is required.' }, 400);
+    }
+    if (rawPhone && !PUBLIC_PHONE_RE.test(rawPhone)) {
+      return c.json({ error: 'Phone number contains invalid characters (max 40 chars).' }, 400);
+    }
+    const phone = rawPhone || null;
+
+    const systemUser = getSystemUser();
+    const now = new Date().toISOString();
+    const ticketId = crypto.randomUUID();
+    const messageId = crypto.randomUUID();
+    const metadata = { username, displayName, email, phone };
+    const messageBody = [
+      'New account registration request submitted from the sign-in screen.',
+      `Username: ${username}`,
+      `Display Name: ${displayName}`,
+      `Email: ${email}`,
+      `Phone: ${phone ?? 'Not provided'}`,
+    ].join('\n');
+
+    const result = db.transaction(() => {
+      const openSystemCount = (
+        db.prepare("SELECT COUNT(*) AS count FROM support_tickets WHERE ticket_type != 'support' AND status IN ('open', 'answered')").get() as { count: number }
+      ).count;
+      if (openSystemCount >= MAX_OPEN_SYSTEM_TICKETS) {
+        return { ok: false as const, status: 429 as const, error: 'Too many pending requests. Please try again later.' };
+      }
+      if (hasOpenSystemTicketFor('registration', email, username)) {
+        return { ok: false as const, status: 409 as const, error: 'A registration request for this username or email is already pending.' };
+      }
+      if (db.prepare('SELECT 1 FROM users WHERE username = ? COLLATE NOCASE OR LOWER(email) = ?').get(username, email)) {
+        return { ok: false as const, status: 409 as const, error: 'An account with this username or email already exists.' };
+      }
+
+      db.prepare(
+        `INSERT INTO support_tickets (
+          id, owner_user_id, ticket_type, metadata_json, title, status, status_message,
+          message_count, last_actor_role, closed_at, closed_by_user_id, deleted_at, deleted_by_user_id,
+          created_at, updated_at
+        ) VALUES (?, ?, 'registration', ?, ?, 'open', NULL, 1, 'system', NULL, NULL, NULL, NULL, ?, ?)`,
+      ).run(ticketId, systemUser?.id ?? null, JSON.stringify(metadata), `Registration request: ${username}`, now, now);
+
+      db.prepare(
+        `INSERT INTO ticket_messages (id, ticket_id, author_user_id, author_role, author_display_name, body, created_at)
+         VALUES (?, ?, ?, 'system', ?, ?, ?)`,
+      ).run(messageId, ticketId, systemUser?.id ?? null, systemUser?.displayName ?? 'System', messageBody, now);
+
+      writeAudit('auth.register_requested', systemUser?.id ?? null, null, { ticketId, ticketType: 'registration' });
+      return { ok: true as const };
+    }).immediate();
+
+    if (!result.ok) {
+      return c.json({ error: result.error }, result.status);
+    }
+
+    return c.json({ ok: true, message: 'Your registration request has been submitted for administrator review.' }, 202);
+  },
+);
+
+app.post(
+  '/api/auth/forgot-password',
+  bodyLimit({
+    maxSize: 16 * 1024,
+    onError: (c) => c.json({ error: 'Request payload exceeds maximum allowed size.' }, 413),
+  }),
+  async (c) => {
+    c.header('Cache-Control', 'no-store');
+    if (!isLocalUiRequest(c.req.header('origin'), c.req.header('x-apiman-client'))) {
+      return c.json({ error: 'Password reset requests are available only from the local apiman UI.' }, 403);
+    }
+
+    const slot = consumePublicRequestSlot(resolvePublicClientIp(c.req.header('x-forwarded-for')));
+    if (!slot.allowed) {
+      c.header('Retry-After', String(slot.retryAfterSeconds));
+      return c.json({ error: 'Too many requests. Try again later.' }, 429);
+    }
+
+    let body: unknown;
+    try {
+      body = await c.req.json<unknown>();
+    } catch {
+      return c.json({ error: 'Invalid JSON request body.' }, 400);
+    }
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return c.json({ error: 'Invalid request body.' }, 400);
+    }
+    const raw = body as Record<string, unknown>;
+    const username = typeof raw.username === 'string' ? raw.username.trim() : '';
+    const email = typeof raw.email === 'string' ? raw.email.trim().toLowerCase() : '';
+
+    if (username.length < 1 || username.length > 64 || !PUBLIC_USERNAME_RE.test(username)) {
+      return c.json({ error: 'Username must be 1–64 letters, digits, dots, underscores, or hyphens.' }, 400);
+    }
+    if (!email || email.length > 254 || !PUBLIC_EMAIL_RE.test(email)) {
+      return c.json({ error: 'A valid email address is required.' }, 400);
+    }
+
+    const systemUser = getSystemUser();
+    const matched = db
+      .prepare('SELECT id, username, display_name AS displayName, email FROM users WHERE username = ? COLLATE NOCASE AND LOWER(email) = ? AND is_system = 0')
+      .get(username, email) as { id: string; username: string; displayName: string; email: string } | undefined;
+
+    if (!matched) {
+      return c.json({ error: 'No account found matching this username and email.' }, 409);
+    }
+
+    const now = new Date().toISOString();
+    const ticketId = crypto.randomUUID();
+    const messageId = crypto.randomUUID();
+    const metadata = {
+      username: matched.username,
+      displayName: matched.displayName,
+      email,
+      userId: matched.id,
+    };
+    const messageBody = [
+      'Password reset request submitted from the sign-in screen.',
+      `Username: ${metadata.username}`,
+      `Email: ${email}`,
+      'Account match: verified.',
+    ].join('\n');
+
+    const result = db.transaction(() => {
+      const openSystemCount = (
+        db.prepare("SELECT COUNT(*) AS count FROM support_tickets WHERE ticket_type != 'support' AND status IN ('open', 'answered')").get() as { count: number }
+      ).count;
+      if (openSystemCount >= MAX_OPEN_SYSTEM_TICKETS) {
+        return { ok: false as const, status: 429 as const, error: 'Too many pending requests. Please try again later.' };
+      }
+      if (hasOpenSystemTicketFor('password_reset', email, username)) {
+        return { ok: false as const, status: 409 as const, error: 'A password reset request for this username or email is already pending.' };
+      }
+
+      db.prepare(
+        `INSERT INTO support_tickets (
+          id, owner_user_id, ticket_type, metadata_json, title, status, status_message,
+          message_count, last_actor_role, closed_at, closed_by_user_id, deleted_at, deleted_by_user_id,
+          created_at, updated_at
+        ) VALUES (?, ?, 'password_reset', ?, ?, 'open', NULL, 1, 'system', NULL, NULL, NULL, NULL, ?, ?)`,
+      ).run(ticketId, systemUser?.id ?? null, JSON.stringify(metadata), `Password reset: ${metadata.username}`, now, now);
+
+      db.prepare(
+        `INSERT INTO ticket_messages (id, ticket_id, author_user_id, author_role, author_display_name, body, created_at)
+         VALUES (?, ?, ?, 'system', ?, ?, ?)`,
+      ).run(messageId, ticketId, systemUser?.id ?? null, systemUser?.displayName ?? 'System', messageBody, now);
+
+      writeAudit('auth.password_reset_requested', systemUser?.id ?? null, null, { ticketId, ticketType: 'password_reset' });
+      return { ok: true as const };
+    }).immediate();
+
+    if (!result.ok) {
+      return c.json({ error: result.error }, result.status);
+    }
+
+    return c.json({ ok: true, message: 'If the account exists, an administrator has been notified.' }, 202);
+  },
+);
 
 app.all('/api/mock/:username/:method/:name', handlePublicMockRequest);
 

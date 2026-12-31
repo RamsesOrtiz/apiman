@@ -89,6 +89,80 @@ export function isFeatureKey(value: unknown): value is FeatureKey {
   return typeof value === 'string' && FEATURE_KEY_SET.has(value);
 }
 
+export interface FeatureSettingRow {
+  key: FeatureKey;
+  sortOrder: number;
+  globallyEnabled: boolean;
+}
+
+/** Returns ordered feature settings including per-feature global enable state (for regular users). */
+export function getFeatureSettings(): FeatureSettingRow[] {
+  const rows = db
+    .prepare(
+      'SELECT feature_key AS featureKey, sort_order AS sortOrder, globally_enabled AS globallyEnabled FROM feature_settings ORDER BY sort_order ASC, feature_key ASC',
+    )
+    .all() as Array<{ featureKey: string; sortOrder: number; globallyEnabled: number }>;
+  const settings: FeatureSettingRow[] = [];
+  const seen = new Set<string>();
+  for (const row of rows) {
+    if (isFeatureKey(row.featureKey) && !seen.has(row.featureKey)) {
+      seen.add(row.featureKey);
+      settings.push({
+        key: row.featureKey,
+        sortOrder: row.sortOrder,
+        globallyEnabled: row.globallyEnabled !== 0,
+      });
+    }
+  }
+  for (const key of FEATURE_KEYS) {
+    if (!seen.has(key)) {
+      settings.push({ key, sortOrder: settings.length, globallyEnabled: true });
+    }
+  }
+  return settings;
+}
+
+/** Returns the global top-nav tab order; appends any newly registered keys at the end. */
+export function getFeatureOrder(): FeatureKey[] {
+  return getFeatureSettings().map((row) => row.key);
+}
+
+/** Returns the set of features globally enabled for regular (non-admin) users. */
+export function getGloballyEnabledFeatures(): Set<FeatureKey> {
+  const enabled = new Set<FeatureKey>();
+  for (const row of getFeatureSettings()) {
+    if (row.globallyEnabled) enabled.add(row.key);
+  }
+  return enabled;
+}
+
+/** Persists a complete ordering of FEATURE_KEYS and optional global enable flags inside the caller's transaction. */
+export function replaceFeatureSettings(
+  orderedKeys: readonly FeatureKey[],
+  globallyEnabledMap?: Partial<Record<FeatureKey, boolean>>,
+): void {
+  const now = new Date().toISOString();
+  const currentMap = new Map(getFeatureSettings().map((r) => [r.key, r.globallyEnabled]));
+  const upsert = db.prepare(
+    `INSERT INTO feature_settings (feature_key, sort_order, globally_enabled, updated_at)
+     VALUES (?, ?, ?, ?)
+     ON CONFLICT(feature_key) DO UPDATE SET
+       sort_order = excluded.sort_order,
+       globally_enabled = excluded.globally_enabled,
+       updated_at = excluded.updated_at`,
+  );
+  orderedKeys.forEach((key, idx) => {
+    const enabled = globallyEnabledMap && globallyEnabledMap[key] !== undefined
+      ? globallyEnabledMap[key]!
+      : (currentMap.get(key) ?? true);
+    upsert.run(key, idx, enabled ? 1 : 0, now);
+  });
+}
+
+export function replaceFeatureOrder(orderedKeys: readonly FeatureKey[]): void {
+  replaceFeatureSettings(orderedKeys);
+}
+
 /** Returns granted features for a user; administrators always retain every feature. */
 export function getUserFeatures(userId: string, role?: 'admin' | 'user'): FeatureKey[] {
   const effectiveRole = role ?? getUserById(userId)?.role;
@@ -97,12 +171,14 @@ export function getUserFeatures(userId: string, role?: 'admin' | 'user'): Featur
     .prepare('SELECT feature_key AS featureKey FROM user_feature_access WHERE user_id = ?')
     .all(userId) as Array<{ featureKey: string }>;
   const granted = new Set(rows.map((row) => row.featureKey));
-  return FEATURE_KEYS.filter((key) => granted.has(key));
+  const globalEnabled = getGloballyEnabledFeatures();
+  return FEATURE_KEYS.filter((key) => granted.has(key) && globalEnabled.has(key));
 }
 
 export function userHasFeature(userId: string, key: FeatureKey, role?: 'admin' | 'user'): boolean {
   const effectiveRole = role ?? getUserById(userId)?.role;
   if (effectiveRole === 'admin') return true;
+  if (!getGloballyEnabledFeatures().has(key)) return false;
   const row = db
     .prepare('SELECT 1 FROM user_feature_access WHERE user_id = ? AND feature_key = ?')
     .get(userId, key);

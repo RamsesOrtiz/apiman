@@ -2,6 +2,7 @@ import { expect, test } from '../fixtures';
 
 test('should-filter-users-and-show-confirmation-after-admin-password-reset', async ({
   api,
+  page,
   loginPage,
   usersDialog,
   workerAdmin,
@@ -26,6 +27,18 @@ test('should-filter-users-and-show-confirmation-after-admin-password-reset', asy
 
     await usersDialog.resetPassword(targetUser, 'new-reset-password-456');
     await expect(usersDialog.root.getByRole('status')).toContainText(`Password reset for @${targetUser}`);
+
+    // Password Generator modal opens from Users header, regenerates, and closes on Escape.
+    await usersDialog.root.getByRole('button', { name: 'Generate password' }).click();
+    const genDialog = page.getByRole('dialog', { name: 'Password Generator' });
+    await expect(genDialog).toBeVisible();
+    const firstPwd = (await genDialog.getByTestId('generated-password').textContent()) ?? '';
+    expect(firstPwd.length).toBeGreaterThanOrEqual(12);
+    await genDialog.getByRole('button', { name: 'Regenerate' }).click();
+    const secondPwd = (await genDialog.getByTestId('generated-password').textContent()) ?? '';
+    expect(secondPwd).not.toBe(firstPwd);
+    await page.keyboard.press('Escape');
+    await expect(genDialog).toBeHidden();
   } finally {
     await api.deleteUser(created.id);
   }

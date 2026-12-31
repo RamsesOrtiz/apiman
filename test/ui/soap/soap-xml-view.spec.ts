@@ -42,14 +42,19 @@ test('should-render-soap-workspace-default-wrap-save-wsdl-history-parity-and-fit
     await page.reload();
     await workbenchPage.openView('SOAP / XML');
     await page.getByRole('tab', { name: /Saved/ }).click();
-    await page.getByRole('button', { name: /POST SOAP echo/ }).click();
+    // Shared SavedPanel provides Add collection button and resizable separator.
+    await expect(page.getByRole('button', { name: 'Add collection' })).toBeVisible();
+    await expect(page.getByRole('separator', { name: 'Resize SOAP sidebar' })).toBeVisible();
+    await page.getByRole('button', { name: /POST.*SOAP echo/ }).click();
     await expect(page.getByLabel('WSDL URL')).toHaveValue(wsdlUrl);
     await expect(page.getByLabel('SOAP endpoint URL')).toHaveValue(endpointUrl);
     await expect(page.getByRole('button', { name: 'Update', exact: true })).toBeDisabled();
 
-    // Send SOAP request and verify Workbench response toolbar parity.
+    // Send SOAP request and verify Workbench response toolbar parity + Export history button.
     await page.getByRole('button', { name: 'Send', exact: true }).click();
     await expect(page.getByText('200 OK')).toBeVisible();
+    await page.getByRole('tab', { name: /History/ }).click();
+    await expect(page.getByRole('button', { name: 'Export history' })).toBeEnabled();
     await expect(page.getByRole('button', { name: 'Find in XML response' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Wrap XML response' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Raw', exact: true })).toBeVisible();
